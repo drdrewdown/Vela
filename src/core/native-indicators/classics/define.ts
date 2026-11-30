@@ -45,6 +45,8 @@ export interface ClassicPlot {
     offset?: number;
     /** Render on the price pane even when the indicator owns a study pane. */
     overlay?: boolean;
+    /** What the plot's name label on the price scale reads, as given (the series' `scaleLabel`). */
+    scaleLabel?: string;
     /**
      * Per-surface visibility. A plot shown nowhere still anchors a {@link ClassicBand} —
      * that is how a zone shaded against a constant (an overbought level, the 0/100 rails)
@@ -420,6 +422,7 @@ class ClassicIndicator implements NativeIndicator {
                 },
                 ...(plot.overlay ? { overlay: true } : {}),
                 ...(plot.display ? { display: plot.display } : {}),
+                ...(plot.scaleLabel ? { scaleLabel: plot.scaleLabel } : {}),
             });
         });
         if (out.markers && out.markers.length > 0) {

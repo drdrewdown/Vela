@@ -188,13 +188,15 @@ const vwap: ClassicIndicatorSpec = {
             { key: 'vwap', title: msg('indicator.vwap.plot.vwap', 'VWAP'), values, color: bull, colors: values.map((x, i) => (Number.isFinite(x) ? (bars[i]!.close >= x ? bull : bear) : null)) },
         ];
         const fills: ClassicBand[] = [];
-        // A band's title names its offset (`VWAP +1σ`, `VWAP −2%`): the price-scale chip keeps
-        // eight characters with the spaces dropped, so `Upper Band #1` read as `UpperBan` there.
+        // A band's title names its offset (`VWAP +1σ`, `VWAP −2%`), and its price-scale label
+        // reads just that: the indicator's name is already in it.
         const unit = percentMode ? '%' : 'σ';
         bands.forEach((band, i) => {
+            const up = `VWAP +${band.mult}${unit}`;
+            const down = `VWAP −${band.mult}${unit}`;
             plots.push(
-                { key: `up${i}`, title: `VWAP +${band.mult}${unit}`, values: band.up, color: transp(bear, 40) },
-                { key: `down${i}`, title: `VWAP −${band.mult}${unit}`, values: band.down, color: transp(bull, 40) },
+                { key: `up${i}`, title: up, scaleLabel: up, values: band.up, color: transp(bear, 40) },
+                { key: `down${i}`, title: down, scaleLabel: down, values: band.down, color: transp(bull, 40) },
             );
             if (bool(inputs, 'fill', true)) fills.push({ key: `band${i}`, from: `up${i}`, to: `down${i}`, color: fillColor });
         });

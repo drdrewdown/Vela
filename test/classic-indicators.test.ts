@@ -515,6 +515,14 @@ describe('classic descriptor adapter', () => {
         expect(pointsOf(runOnce(spec, daily, { hideDwm: false }).series![0]).every((p) => p.value != null)).toBe(true);
     });
 
+    it('labels a VWAP band on the price scale by its own name, which already says VWAP', () => {
+        const spec = classicSpecs.find((s) => s.type === 'vwap')!;
+        const bars: OHLCV[] = Array.from({ length: 5 }, (_, i) => ({ time: i * 60000, open: 10, high: 11, low: 9, close: 10, volume: 1 }));
+        const bands = runOnce(spec, bars).series!.filter((s) => /^VWAP [+−]/.test(s.title ?? ''));
+        expect(bands.length).toBeGreaterThan(0);
+        for (const band of bands) expect(isLineLikeSeries(band) && band.scaleLabel).toBe(band.title);
+    });
+
     it('draws VWAP bands per enabled pair, in standard deviations or percent, fill optional', () => {
         const spec = classicSpecs.find((s) => s.type === 'vwap')!;
         // Flat bars make every source = price: vwap of (100×1, 106×2) = 104, σ = √8.
