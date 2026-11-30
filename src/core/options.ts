@@ -67,6 +67,9 @@ export interface MarketSwitch {
      * `market:changed` is not emitted, since the identity is the same.
      */
     reload?: boolean;
+    /** Force a full in-place reload even when symbol/timeframe/session strings did not
+     *  change (for example after changing an external series adapter's parameters). */
+    force?: boolean;
 }
 
 /**

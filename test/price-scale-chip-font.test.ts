@@ -68,6 +68,7 @@ describe('price-scale chips share one font', () => {
         scene.bars = bars(n);
         scene.symbol = 'aether:MES';
         scene.indicators.set('m', lineModel('m', 105, n));
+        scene.showIndicatorNameLabels = true;
         const coords = new CoordinateSystem();
         coords.setSize(800, 400, 1);
         coords.setBars(scene.bars.map((b) => b.time));
@@ -85,7 +86,7 @@ describe('price-scale chips share one font', () => {
         };
         const fonts = {
             ticker: chip((t) => t === 'MES'),
-            indicator: chip((t) => t === 'EMA9'),
+            indicator: chip((t) => t === 'm'),
             high: chip((t) => t.startsWith('H ')),
             low: chip((t) => t.startsWith('L ')),
             countdown: chip((t) => /^\d+:\d\d$/.test(t)),

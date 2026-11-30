@@ -4,10 +4,13 @@ import type { IndicatorModel } from '../../../core/model/indicator';
 import { resolveChrome } from '../../../core/theme';
 import type { ScaleChip } from '../../../core/ports/IChartRenderer';
 import type { OHLCV } from '../../../core/model/ohlcv';
-import type { LineStyle } from '../../../core/model/series';
+import { isLineLikeSeries, seriesShownOn, type LineStyle, type LineLikeSeries } from '../../../core/model/series';
+import { textOf } from '../../../core/i18n/text';
+import { spreadAxisTags, type AxisTagSlot } from './axisTags';
+import { blend, cssRgba, readableInk, rgbaCss, type Rgba } from './tagColors';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph, PaneNode } from '../core/SceneGraph';
-import { percentScaleFor } from '../core/SceneGraph';
+import { percentScaleFor, percentScaleForModel } from '../core/SceneGraph';
 import { effectiveCandlePaint, withAlpha } from '../core/chartConfig';
 import { columnIsUp } from '../backend/close-styles';
 // Re-exported so existing importers (crosshair) can keep sourcing it from here.
@@ -21,6 +24,8 @@ import { parseColor, readableText } from '../backend/gl/color';
 import { PriceAxisTickSource } from './priceAxisTicks';
 import { countdownText } from './countdown';
 import { DARK_THEME } from '../../../core/theme';
+import { clockCorrection } from '../../../core/util/wall-clock';
+import { tagTextColor } from './contrast';
 import { displayZone, seriesNow, tzOffsetMs } from './tz';
 import { markGroupVisible } from '../../shared/marks-state';
 import { clusterTooltip, layoutMarkLane, markGlyphAt, markStackAt, type MarkLaneLayout, type PlacedGlyph } from './marks/layout';
@@ -29,6 +34,58 @@ import { beginPlotFrame } from '../core/plotDirection';
 
 /** Opacity factor of a price-axis label whose tick is `major: false` (de-emphasized). */
 const MINOR_LABEL_ALPHA = 0.5;
+
+/** Height and horizontal padding of an indicator tag chip (the last-price chip's own). */
+const TAG_H = 16;
+const TAG_PAD = 8;
+/** Longest an indicator name chip gets before its name is cut with an ellipsis. */
+const NAME_MAX_W = 160;
+/** How strongly a name chip is tinted with its plot color, and its outline's opacity. */
+const NAME_TINT = 0.18;
+const NAME_BORDER_ALPHA = 0.55;
+
+/** One plot that carries a tag: its value and color on the last bar. */
+interface TaggedPlot {
+    series: LineLikeSeries;
+    value: number;
+    /** The plot color, opaque. */
+    color: Rgba;
+}
+
+/** A tag placed on a pane: the scale column, the band it wants, and what it shows. */
+interface IndicatorTag {
+    column: number;
+    slot: AxisTagSlot;
+    text: string;
+    color: Rgba;
+    name: string;
+    /** The plot's value and title, for the chip's hover record ({@link ScaleChip}). */
+    value: number;
+    title: string;
+    /** Opt-in axis label (e.g. a compared symbol): renders its value + solid name pill
+     *  whenever `showPriceLabel` is on, even while global indicator name labels are off. */
+    solidPill?: boolean;
+}
+
+/**
+ * The plots of `m` that carry a tag at series index `index` (the last bar): value series on the
+ * price scale with a value and a visible color there. A transparent series (a fill anchor, or
+ * `color = na` on that bar) shows nothing on the chart, so it carries no tag either.
+ */
+function taggedPlots(m: IndicatorModel, index: number): TaggedPlot[] {
+    const out: TaggedPlot[] = [];
+    for (const s of m.series) {
+        if (!isLineLikeSeries(s) || !seriesShownOn(s, 'priceScale') || s.scaleChip === false) continue;
+        const p = s.points[index];
+        if (!p || p.value === null || !Number.isFinite(p.value)) continue;
+        const css = p.color ?? s.style.color;
+        if (!css) continue;
+        const [r, g, b, a] = cssRgba(css);
+        if (!(a > 0)) continue;
+        out.push({ series: s, value: p.value, color: [r, g, b, 1] });
+    }
+    return out;
+}
 
 /**
  * Renderer-owned chrome layer (canvas2d) on its own canvas, stacked above the
@@ -58,6 +115,8 @@ export class ChromeRenderer {
      *  tag per chip), in canvas CSS pixels. Read by the host's hover HUD for THIS chart. */
     /** The price-scale chips as last drawn — what {@link NativeRenderer.readoutAt} hit-tests. */
     scaleChips: ScaleChip[] = [];
+    /** The indicator tags of the frame being drawn that sit on the price pane, as chips. */
+    private tagChips: ScaleChip[] = [];
     private canvas: HTMLCanvasElement | null = null;
     private ctx: CanvasRenderingContext2D | null = null;
     // The color for axis tick labels — the host-passed surface text, set each frame in render().
@@ -72,6 +131,8 @@ export class ChromeRenderer {
     /** Bar open times of the current series, rebuilt only when the array or its length changes (a live tick keeps both). */
     private barTimesSrc: readonly OHLCV[] | null = null;
     private barTimesCache: number[] = [];
+    /** The chart's translator, for the indicator name labels (English when absent). */
+    i18n: Translator | null = null;
 
     /** `axisTicks` is shared with the backdrop layer, so price labels and gridlines agree. */
     constructor(private readonly axisTicks = new PriceAxisTickSource()) {}
@@ -189,11 +250,12 @@ export class ChromeRenderer {
             }
         }
 
-        // ── axes + current-price line + countdown ──
+        // ── axes + indicator/compare tags + current-price line + countdown ──
         this.drawPriceAxes(ctx, scene, coords, theme, dataW, panes);
         this.drawMergedScaleColumns(ctx, scene, coords, dataW);
         this.drawPaneSeparators(ctx, scene, theme, fullW, panes);
         this.drawVisibleRangeHighLow(ctx, scene, coords, theme, dataW, pricePane);
+        this.drawIndicatorTags(ctx, scene, coords, theme, dataW, fullW, panes, pricePane);
         this.drawPriceLineAndCountdown(ctx, scene, coords, theme, dataW, pricePane);
         this.drawTimeAxis(ctx, scene, coords, theme, dataW, dataH, fullH);
         this.drawMarkLane(ctx, scene, coords, theme, dataW, dataH);
@@ -389,6 +451,161 @@ export class ChromeRenderer {
     }
 
     /**
+     * Indicator value tags: each indicator plot's value on the last bar, as a chip in its
+     * plot color on the scale it draws against (the pane's master scale, or its own merged
+     * column), with its name in a tinted chip at the plot's right edge when name labels are on.
+     *
+     * Chips that would overlap are spread apart; the last-price chip keeps its place and the
+     * tags make room around it. Each scale column spreads its own chips, except with name
+     * labels on: the names all sit at the plot's edge, whatever column their value is in, so
+     * the pane's tags then share one set of rows and every name sits level with its own value.
+     * A tag pushed out of its pane (crowded against an edge, or a pane too short for them all)
+     * is left off, and each pane draws clipped to its own band.
+     *
+     * A plot gets no tag when it is off the price scale (`display.priceScale`), has no value or
+     * an invisible color on the last bar (`color = na`, a fill anchor), or sits outside its pane.
+     */
+    private drawIndicatorTags(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, fullW: number, panes: PaneNode[], pricePane: PaneNode | null): void {
+        this.tagChips = [];
+        const showValues = scene.showIndicatorValueLabels;
+        const showNames = scene.showIndicatorNameLabels;
+        const isLeft = coords.leftOffsetPx > 0; // the scale docks left
+        const hasOptIn = scene.showPriceLabel && [...scene.indicators.values()].some((m) => m.priceAxisLabel === true);
+        if (!showValues && !showNames && !hasOptIn) return;
+        const last = scene.bars.length - 1;
+        if (last < 0) return;
+        const background = cssRgba(theme.background);
+        const nameMaxW = Math.min(NAME_MAX_W, dataW * 0.4);
+        // The plots each indicator labels — counted once, across all its panes, so a name adds
+        // the plot's own name only when its indicator labels more than one.
+        const labelled = new Map<string, TaggedPlot[]>();
+        for (const m of scene.indicators.values()) labelled.set(m.id, taggedPlots(m, last - scene.offsetOf(m.id)));
+
+        for (const pane of panes) {
+            if (pane.collapsed || !(pane.bounds.height > 0)) continue;
+            const top = pane.bounds.top;
+            const bottom = top + pane.bounds.height;
+            // Scale columns on this pane: 0 is the master scale, k + 1 the k-th merged indicator.
+            const own = scene.ownScaleIndicatorsForPane(pane.id);
+            const tags: IndicatorTag[] = [];
+            const add = (m: IndicatorModel, plot: TaggedPlot, column: number, scale: PaneNode['scale'], master: boolean): void => {
+                const solidPill = m.priceAxisLabel === true && scene.showPriceLabel;
+                if (!showValues && !showNames && !solidPill) return;
+                const y = coords.priceToY(plot.value, scale, pane.bounds);
+                if (!(y >= top && y <= bottom)) return;
+                const mintick = m.percentBaseline === 'own' ? undefined : scene.priceMintick;
+                const text = master
+                    ? formatAxisValue(scale, pane.bounds.height, plot.value, percentScaleForModel(scene, pane, m), mintick, pane.axisFormat, scene.format, solidPill ? 'lastPrice' : 'priceAxis')
+                    : formatAxisValue(scale, pane.bounds.height, plot.value, undefined, mintick, undefined, scene.format, solidPill ? 'lastPrice' : 'priceAxis');
+                if (!text) return;
+                const name = solidPill ? plot.series.title || this.tagName(m, plot.series, labelled.get(m.id)!.length) : this.tagName(m, plot.series, labelled.get(m.id)!.length);
+                tags.push({ column, slot: { top: y - TAG_H / 2, height: TAG_H }, text, color: plot.color, name, value: plot.value, title: plot.series.title || name, ...(solidPill ? { solidPill: true } : {}) });
+            };
+            for (const m of scene.orderedIndicatorsForPane(pane.id)) {
+                const k = m.ownScale === true ? own.indexOf(m) : -1;
+                for (const plot of labelled.get(m.id)!) if (plot.series.overlay !== true) add(m, plot, k + 1, scene.scaleFor(m, pane), k < 0);
+            }
+            if (pane === pricePane) {
+                // force_overlay plots land on the price pane's master scale, whatever pane their indicator owns.
+                for (const m of scene.indicators.values()) for (const plot of labelled.get(m.id)!) if (plot.series.overlay === true) add(m, plot, 0, pane.scale, true);
+            }
+            if (tags.length === 0) continue;
+
+            const priceChip = pane === pricePane ? this.priceChipSlot(scene, coords, pane) : null;
+            const anyEdgeNames = showNames || tags.some((t) => t.solidPill && t.column === 0);
+            const groups = new Map<number, IndicatorTag[]>();
+            for (const t of tags) {
+                const key = anyEdgeNames ? 0 : t.column;
+                const group = groups.get(key);
+                if (group) group.push(t);
+                else groups.set(key, [t]);
+            }
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, top, fullW, bottom - top);
+            ctx.clip();
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'center';
+            for (const [key, group] of groups) {
+                // The last-price chip shares the master column, and with names on every row.
+                const slots = group.map((t) => t.slot);
+                if (priceChip && key === 0) slots.push(priceChip);
+                const tops = spreadAxisTags(slots, top, bottom);
+                group.forEach((t, i) => {
+                    const chipTop = tops[i]!;
+                    if (chipTop < top || chipTop + TAG_H > bottom) return; // no room left in the pane
+                    const y = chipTop + TAG_H / 2;
+                    const fill = rgbaCss(t.color, 1);
+                    let valueBox: ScaleChip['boxPrice'] | null = null;
+                    let nameBox: ScaleChip['boxTag'] | null = null;
+                    if (showValues || t.solidPill) {
+                        const x = scaleColumnX(isLeft ? 'left' : 'right', fullW - dataW, fullW, t.column) + 1;
+                        const w = ctx.measureText(t.text).width + TAG_PAD;
+                        ctx.fillStyle = fill;
+                        ctx.fillRect(x, chipTop, w, TAG_H);
+                        ctx.fillStyle = tagTextColor(fill, theme.background);
+                        ctx.fillText(t.text, x + w / 2, y);
+                        valueBox = { x, y: chipTop, w, h: TAG_H };
+                    }
+                    if (t.solidPill && t.column === 0 && t.name) {
+                        const name = fitText(ctx, t.name, nameMaxW);
+                        drawAxisNameTag(ctx, name, dataW, y, fill, tagTextColor(fill, theme.background));
+                        ctx.textAlign = 'center';
+                    } else if (showNames && t.name) {
+                        const name = fitText(ctx, t.name, nameMaxW);
+                        const w = ctx.measureText(name).width + TAG_PAD;
+                        // At the plot's edge beside the scale, whichever side it docks.
+                        const x = isLeft ? fullW - dataW + 2 : dataW - w - 2;
+                        nameBox = { x, y: chipTop, w, h: TAG_H };
+                        // An opaque tint of the plot color over the chart background, so the
+                        // plot beneath never shows through, with the name in the plot color
+                        // made dark or light enough to read on it.
+                        const chip = blend(background, t.color, NAME_TINT);
+                        ctx.fillStyle = rgbaCss(chip, 1);
+                        ctx.fillRect(x, chipTop, w, TAG_H);
+                        ctx.strokeStyle = rgbaCss(t.color, NAME_BORDER_ALPHA);
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(x + 0.5, chipTop + 0.5, w - 1, TAG_H - 1);
+                        ctx.fillStyle = rgbaCss(readableInk(t.color, chip), 1);
+                        ctx.fillText(name, x + w / 2, y);
+                    }
+                    // The price pane's tags answer the pointer like the other scale chips do.
+                    const box = valueBox ?? nameBox;
+                    if (pane === pricePane && box) {
+                        this.tagChips.push({ tag: t.name, title: t.title, priceText: t.text, tooltip: `${t.title}: ${t.text}`, color: fill, boxPrice: box, boxTag: nameBox ?? box, meta: { type: 'ma', tag: t.name, title: t.title, price: t.value } });
+                    }
+                });
+            }
+            ctx.restore();
+        }
+        ctx.textAlign = 'start';
+    }
+
+    /** What a plot's name label reads: the indicator's short name, plus the plot's own name
+     *  when the indicator tags more than one plot (`BB Upper`, `BB Basis`). */
+    private tagName(m: IndicatorModel, s: LineLikeSeries, plots: number): string {
+        const short = m.displayShorttitle ?? m.shorttitle;
+        const indicator = textOf(this.i18n, short ?? m.displayTitle ?? m.title);
+        if (plots <= 1) return indicator;
+        const plot = s.displayTitle ? textOf(this.i18n, s.displayTitle) : s.title;
+        return plot && plot !== indicator ? `${indicator} ${plot}` : indicator;
+    }
+
+    /** The band the last-price chip (and the countdown merged under it) takes on the price
+     *  scale, or null when neither shows — the slot indicator tags make room around. */
+    private priceChipSlot(scene: SceneGraph, coords: CoordinateSystem, pricePane: PaneNode): AxisTagSlot | null {
+        const n = scene.bars.length;
+        if (n === 0 || scene.candlesHidden) return null;
+        const last = scene.bars[n - 1]!;
+        const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);
+        if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return null;
+        const countdown = scene.showCountdown && !scene.variableDuration && countdownText(last.time, coords.barInterval, seriesNow(clockCorrection.now()), scene.format) !== null;
+        if (!scene.showPriceLabel && !countdown) return null;
+        return { top: y - 8, height: scene.showPriceLabel && countdown ? 32 : 16, fixed: true };
+    }
+
+    /**
      * The latest-price chrome on the price pane, all colored with the price element's own
      * color (candle/bar up-down, line, area, or baseline side) and white text:
      *  - the dashed current-price LINE (`showPriceLine`) — fully independent of the label,
@@ -411,152 +628,7 @@ export class ChromeRenderer {
         const axisW = fullW - dataW;
         const chipBounds: ScaleChip[] = [];
 
-        // Helper to render a split chip and record its bounds
-        const drawChip = (sPriceText: string, tag: string, sColor: string, sY: number, tooltipText?: string, titleText?: string, meta?: any) => {
-            const sTextColor = readableText(sColor, theme.background);
-            const wPrice = Math.max(ctx.measureText(sPriceText).width + 8, 56);
-            const wTag = Math.max(ctx.measureText(tag).width + 8, 38);
-            const chipH = CHIP_H;
-            const top = Math.round(sY - chipH / 2);
-
-            let xPrice, xTag;
-            if (isLeft) {
-                xPrice = axisW - 1 - wPrice;
-                ctx.fillStyle = sColor;
-                ctx.fillRect(xPrice, top, wPrice, chipH);
-                ctx.fillStyle = sTextColor;
-                ctx.textAlign = "center";
-                ctx.fillText(sPriceText, xPrice + wPrice / 2, top + chipH / 2);
-
-                xTag = axisW + 1;
-                ctx.fillStyle = sColor;
-                ctx.fillRect(xTag, top, wTag, chipH);
-                ctx.fillStyle = sTextColor;
-                ctx.textAlign = "center";
-                ctx.fillText(tag, xTag + wTag / 2, top + chipH / 2);
-            } else {
-                xTag = dataW - 1 - wTag;
-                ctx.fillStyle = sColor;
-                ctx.fillRect(xTag, top, wTag, chipH);
-                ctx.fillStyle = sTextColor;
-                ctx.textAlign = "center";
-                ctx.fillText(tag, xTag + wTag / 2, top + chipH / 2);
-
-                xPrice = dataW + 1;
-                ctx.fillStyle = sColor;
-                ctx.fillRect(xPrice, top, wPrice, chipH);
-                ctx.fillStyle = sTextColor;
-                ctx.textAlign = "center";
-                ctx.fillText(sPriceText, xPrice + wPrice / 2, top + chipH / 2);
-            }
-
-            chipBounds.push({
-                tag,
-                title: titleText || tag,
-                priceText: sPriceText,
-                tooltip: tooltipText || (tag + ": " + sPriceText),
-                color: sColor,
-                boxPrice: { x: xPrice, y: top, w: wPrice, h: chipH },
-                boxTag: { x: xTag, y: top, w: wTag, h: chipH },
-                meta: meta || null,
-            });
-        };
-
-        // 1. Indicator series chips (e.g. EMA9, EMA50, EMA100, EMA200, Key Levels, Volume Profile)
-        const showIndicatorChips = scene.showIndicatorChips;
-        if (showIndicatorChips) {
-            ctx.font = chipFont(scene, theme);
-            ctx.textBaseline = "middle";
-
-            // Chip candidates are plain records built from the live model; typed loosely on purpose —
-            // this pass reads series points/styles that the SeriesSpec union does not expose.
-            const candidateChips: any[] = [];
-
-            if (scene.indicators) {
-                for (const m of scene.indicators.values() as Iterable<any>) {
-                    if (!m.series || (m.paneId && m.paneId !== pricePane.id)) continue;
-                    for (const s of m.series) {
-                        if (!seriesChipEligible(s)) continue;
-                        let lastVal = null;
-                        let ptColor = null;
-                        for (let pIdx = s.points.length - 1; pIdx >= 0; pIdx--) {
-                            const pt = s.points[pIdx];
-                            if (pt && Number.isFinite(pt.value)) {
-                                lastVal = pt.value;
-                                ptColor = pt.color;
-                                break;
-                            }
-                        }
-                        if (lastVal == null) continue;
-                        const sY = coords.priceToY(lastVal, pricePane.scale, pricePane.bounds);
-                        if (sY < pricePane.bounds.top || sY > pricePane.bounds.top + pricePane.bounds.height) continue;
-
-                        const sColor = ptColor || s.style?.color || theme.upColor;
-                        const rawTag = (s.title || s.id || "").replace(/\s+/g, "");
-                        const tag = rawTag.length > 8 ? rawTag.slice(0, 8) : rawTag;
-                        if (!tag) continue;
-                        const sPriceText = formatAxisValue(pricePane.scale, pricePane.bounds.height, lastVal, percentScaleFor(scene, pricePane), scene.priceMintick);
-
-                        let tip = tag + ": " + sPriceText;
-                        if (tag === "EMA9") tip = "EMA (9): " + sPriceText + "\nShort-term trend & momentum filter";
-                        else if (tag === "EMA50") tip = "EMA (50): " + sPriceText + "\nStructural trend support / resistance";
-                        else if (tag === "EMA100") tip = "EMA (100): " + sPriceText + "\nIntermediate trend baseline";
-                        else if (tag === "EMA200") tip = "EMA (200): " + sPriceText + "\nInstitutional trend divisor & macro filter";
-
-                        candidateChips.push({ sPriceText, tag, sColor, sY, tip, title: s.title || tag, meta: { type: "ma", tag, title: s.title || tag, price: lastVal }, priority: 1 });
-                    }
-                }
-            }
-
-            // Cluster & merge Moving Average chips within 14px vertically
-            const doMergeChips = scene.mergeChips;
-            const finalChips: any[] = [];
-            if (!doMergeChips) {
-                for (const c of candidateChips) finalChips.push(c);
-            } else {
-                candidateChips.sort((a, b) => a.sY - b.sY);
-                const MERGE_PX = 14;
-                let aIdx = 0;
-                while (aIdx < candidateChips.length) {
-                    let bIdx = aIdx + 1;
-                    while (bIdx < candidateChips.length && candidateChips[bIdx].sY - candidateChips[aIdx].sY <= MERGE_PX) {
-                        bIdx++;
-                    }
-                    const grp = candidateChips.slice(aIdx, bIdx);
-                    if (grp.length === 1) {
-                        finalChips.push(grp[0]);
-                    } else {
-                        const primary = grp[0];
-                        const mergedTag = grp.map((g) => g.tag).join("·");
-                        const avgY = Math.round(grp.reduce((acc, g) => acc + g.sY, 0) / grp.length);
-                        const mergedTip = grp.map((g) => g.tip).filter(Boolean).join("\n──────\n");
-                        const mergedTitle = grp.map((g) => g.title).join(" + ");
-                        const mergedMeta = { type: "merged", group: grp.map((g) => g.meta) };
-                        finalChips.push({ sPriceText: primary.sPriceText, tag: mergedTag, sColor: primary.sColor, sY: avgY, tip: mergedTip, title: mergedTitle, meta: mergedMeta });
-                    }
-                    aIdx = bIdx;
-                }
-            }
-
-            // The current-price block (price chip plus the countdown pill beneath it) is the fixed
-            // centre every other chip is aligned against; see alignScaleChips.
-            {
-                const GAP = 1;
-                const paneTop = pricePane.bounds.top;
-                const paneBottom = paneTop + pricePane.bounds.height;
-                const tickerTop = Math.round(y - CHIP_H / 2);
-                const tickerHasLabel = !!scene.showPriceLabel;
-                const tickerHasCd = !!scene.showCountdown && coords.barInterval > 0;
-                const fixedBottom = tickerTop + (tickerHasLabel ? CHIP_H : 0) + (tickerHasCd ? CHIP_H + GAP : 0);
-                alignScaleChips(finalChips, y, fixedBottom > tickerTop ? { top: tickerTop, bottom: fixedBottom } : null, CHIP_H, GAP);
-                for (const c of finalChips) {
-                    if (c.sY - CHIP_H / 2 < paneTop || c.sY + CHIP_H / 2 > paneBottom) continue;
-                    drawChip(c.sPriceText, c.tag, c.sColor, c.sY, c.tip, c.title, c.meta);
-                }
-            }
-        }
-
-        // 2. Current Price Line across the chart
+        // Current price line across the chart
         // The host's name for the market, or the symbol without its provider prefix. A chart
         // that was never told its symbol has no tag: the price box stands alone.
         const tickerTag = scene.symbolTag ?? scene.symbol.replace(/^[a-z]+:/i, "").trim();
@@ -596,9 +668,12 @@ export class ChromeRenderer {
 
         const interval = coords.barInterval;
         // The countdown text is null once the bar has closed (the chip leaves with the bar) and
-        // rounds the remaining time up, in step with the shared second pulse. "Now" is read on
-        // the series' clock (bar times are wall-clock instants in the series' zone — see tz.ts).
-        const cdText = scene.showCountdown ? countdownText(last.time, interval, seriesNow(Date.now()), scene.format) : null;
+        // rounds the remaining time up, in step with the shared second pulse. "Now" is the
+        // corrected clock, not the device's (on a slow device the next candle lands while the
+        // device clock still reads before its open), read on the series' clock (bar times are
+        // wall-clock instants in the series' zone — see tz.ts). Variable-duration series (tick
+        // charts) have no wall-clock close, so hide it.
+        const cdText = scene.showCountdown && !scene.variableDuration ? countdownText(last.time, interval, seriesNow(clockCorrection.now()), scene.format) : null;
         const showCountdown = cdText !== null;
         const showLabel = scene.showPriceLabel;
         if (!showLabel && !showCountdown) return;
@@ -686,7 +761,7 @@ export class ChromeRenderer {
             }
         }
 
-        this.scaleChips = chipBounds;
+        this.scaleChips = [...this.tagChips, ...chipBounds];
 
         ctx.textAlign = "start";
     }
@@ -773,7 +848,7 @@ export class ChromeRenderer {
         // step whose few ticks can all miss the frame); the collision pass below is
         // what actually prevents overlap.
         const target = Math.max(3, Math.min(8, Math.floor(dataW / 64)));
-        const ticks = timeTicks(tr.from, tr.to, target, offset, scene.format)
+        const ticks = timeTicks(tr.from, tr.to, target, offset, scene.format, coords.logicalToTime(0))
             .map((tick) => ({ ...tick, x: coords.timeToX(tick.time), half: ctx.measureText(tick.label).width / 2 }))
             .filter((tick) => tick.x >= minX + 20 && tick.x <= maxX - 20);
         // Measured collision pass on top: label pitch in PIXELS isn't uniform (bar-index
@@ -799,6 +874,31 @@ function unionRange(a: { min: number; max: number } | null, b: { min: number; ma
     if (!a) return b;
     if (!b) return a;
     return { min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) };
+}
+
+/** Draw a compact name pill flush-left of the right axis divider (inside the plot edge). */
+function drawAxisNameTag(ctx: CanvasRenderingContext2D, name: string, dataW: number, y: number, fill: string, textColor: string): void {
+    const PAD_X = 6;
+    const H = 16;
+    const w = Math.ceil(ctx.measureText(name).width) + PAD_X * 2;
+    const x = dataW - w - 1;
+    const top = y - H / 2;
+    const r = 2;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(x + r, top);
+    ctx.lineTo(x + w, top);
+    ctx.lineTo(x + w, top + H);
+    ctx.lineTo(x + r, top + H);
+    ctx.quadraticCurveTo(x, top + H, x, top + H - r);
+    ctx.lineTo(x, top + r);
+    ctx.quadraticCurveTo(x, top, x + r, top);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'center';
+    ctx.fillText(name, x + w / 2, y);
+    ctx.textAlign = 'start';
 }
 
 function setDash(ctx: CanvasRenderingContext2D, style: LineStyle): void {
@@ -875,4 +975,12 @@ export function priceElementColor(scene: SceneGraph, coords: CoordinateSystem, t
             return body;
         }
     }
+}
+
+/** `text`, cut with an ellipsis to fit `maxW` px in the context's current font. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let s = text;
+    while (s.length > 1 && ctx.measureText(`${s}…`).width > maxW) s = s.slice(0, -1);
+    return `${s.trimEnd()}…`;
 }

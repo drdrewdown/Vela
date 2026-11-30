@@ -7,7 +7,7 @@ import { seriesChipEligible } from '../src/renderers/native/chrome/ChromeRendere
 describe('price-scale chips', () => {
     it('round-trip as config and as features', () => {
         const r = new NativeRenderer();
-        for (const key of ['rangeChips', 'indicatorChips', 'mergeChips'] as const) {
+        for (const key of ['rangeChips', 'indicatorValueLabels', 'mergeChips'] as const) {
             expect(r.readFeature(key)).toBe(true);
             r.applyFeature(key, false);
             expect(r.readFeature(key)).toBe(false);
@@ -15,6 +15,12 @@ describe('price-scale chips', () => {
             expect(mergeConfig(r.getConfig(), { priceScale: { [key]: 'yes' } }).priceScale[key]).toBe(false); // garbage keeps the base
             r.applyFeature(key, true);
         }
+    });
+
+    it('a document saved with the old indicatorChips switch keeps its choice', () => {
+        const base = new NativeRenderer().getConfig();
+        expect(mergeConfig(base, { priceScale: { indicatorChips: false } } as never).priceScale.indicatorValueLabels).toBe(false);
+        expect(mergeConfig(base, { priceScale: { indicatorChips: false, indicatorValueLabels: true } } as never).priceScale.indicatorValueLabels).toBe(true);
     });
 
     it('the market symbol is handed to the renderer, never read from the window', () => {

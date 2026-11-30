@@ -265,10 +265,12 @@ export interface ChartConfig {
         currentPriceLine: boolean;
         priceLabel: boolean;
         countdown: boolean;
+        /** Indicator plots' latest values as chips on their pane's price scale. */
+        indicatorValueLabels: boolean;
+        /** Indicator plot names beside their value chips. */
+        indicatorNameLabels: boolean;
         /** Chips for the visible range's high and low on the price scale. */
         rangeChips: boolean;
-        /** Indicator value chips (moving averages, levels, …) on the price scale. */
-        indicatorChips: boolean;
         /** Merge chips and on-chart labels that would overlap into one readable chip. */
         mergeChips: boolean;
         /** Glide the forming bar (and the last-price line/label) toward each live tick
@@ -818,9 +820,12 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
             currentPriceLine: isBool(ps.currentPriceLine) ? ps.currentPriceLine : base.priceScale.currentPriceLine,
             priceLabel: isBool(ps.priceLabel) ? ps.priceLabel : base.priceScale.priceLabel,
             countdown: isBool(ps.countdown) ? ps.countdown : base.priceScale.countdown,
+            // `indicatorChips` is the name this switch was saved under before the two were one: a
+            // document that still carries it keeps its choice until it is saved again.
+            indicatorValueLabels: isBool(ps.indicatorValueLabels) ? ps.indicatorValueLabels : isBool(ps.indicatorChips) ? ps.indicatorChips : base.priceScale.indicatorValueLabels,
+            indicatorNameLabels: isBool(ps.indicatorNameLabels) ? ps.indicatorNameLabels : base.priceScale.indicatorNameLabels,
             animateLastPrice: isBool(ps.animateLastPrice) ? ps.animateLastPrice : base.priceScale.animateLastPrice,
             rangeChips: isBool(ps.rangeChips) ? ps.rangeChips : base.priceScale.rangeChips,
-            indicatorChips: isBool(ps.indicatorChips) ? ps.indicatorChips : base.priceScale.indicatorChips,
             mergeChips: isBool(ps.mergeChips) ? ps.mergeChips : base.priceScale.mergeChips,
         },
         legend: { folded: isBool(legend.folded) ? legend.folded : base.legend.folded },

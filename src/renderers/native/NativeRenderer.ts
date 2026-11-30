@@ -10,6 +10,7 @@ import type {
     VisibleRange,
     VisibleRangeOptions,
     IndicatorStatus,
+    DrawingActionView,
     LegendActionView,
     LegendCalloutView,
     PaneAction,
@@ -29,7 +30,7 @@ import { textOf } from '../../core/i18n/text';
 import type { MessageLike } from '../../core/i18n/types';
 import { ENGLISH_FORMAT } from '../../core/format/formatters';
 import type { FormatSurface } from '../../core/format/types';
-import type { OHLCV } from '../../core/model/ohlcv';
+import { isSameBar, isNewerBar, type OHLCV } from '../../core/model/ohlcv';
 import type { Millis } from '../../core/model/time';
 import type { VolumeLayerData, VpvrLayerData } from '../../core/model/volume-layers';
 import type { Pane } from '../../core/model/scene';
@@ -51,7 +52,7 @@ import {
     INTRO_DURATION_DEFAULT_MS,
 } from '../../core/options';
 import type { Unsubscribe } from '../../core/util/types';
-import { SecondClock, type WallClock } from '../../core/util/wall-clock';
+import { SecondClock, clockCorrection, type WallClock } from '../../core/util/wall-clock';
 import { isLineLikeSeries, seriesShownOn, type SeriesSpec, type SeriesSurface } from '../../core/model/series';
 import { InputsUI, type LegendPlotValue } from '../shared/InputsUI';
 import { PaneControls } from './chrome/PaneControls';
@@ -65,7 +66,7 @@ import { Animator, EaseSetting, easeToward } from './core/Animator';
 import { DrawingGlide } from './core/DrawingGlide';
 import { InputController } from './core/InputController';
 import { KeyboardController } from './core/KeyboardController';
-import { SceneGraph, paneLogScale, paneScaleMode, paneInvert, type PaneNode, type HighlightArea, type SessionZones, type ScaleMode } from './core/SceneGraph';
+import { SceneGraph, paneLogScale, paneScaleMode, paneInvert, percentScaleFor, percentScaleForModel, type PaneNode, type HighlightArea, type SessionZones, type ScaleMode } from './core/SceneGraph';
 import { clampBarSpacing, defaultViewport, MIN_BAR_SPACING, MAX_BAR_SPACING, type ViewportState } from './core/ViewportState';
 import { Canvas2dBackend } from './backend/Canvas2dBackend';
 import type { IRenderBackend } from './backend/IRenderBackend';
@@ -80,7 +81,8 @@ import { IndicatorDrawingSlices, drawingTimeWindow, mergeSlices } from './drawin
 import { createProjector } from './drawings/Projector';
 import type { Projector, SnapMode } from '../../core/drawings';
 import type { IDrawingsRendererPort } from '../../core/drawings';
-import { formatPriceLabel, tickDecimals } from './chrome/ticks';
+import { formatAxisValue, formatPriceLabel } from './chrome/ticks';
+import { tickDecimals } from '../../core/format/numbers';
 import { displayZone, zonedDate } from './chrome/tz';
 import { computePaneScale, expandScaleByPixels, overlaySeriesRange } from './core/autoscale';
 import { mergeTradeMarkersState, tradesPriceHints, type TradeMarkerHints } from '../shared/trade-markers';
@@ -143,7 +145,6 @@ const SCROLL_BTN_RIGHT = RIGHT_AXIS_W + SCROLL_BTN_RIGHT_INSET; // initial offse
 const SCROLL_BTN_BOTTOM = TIME_AXIS_H + 14; // px from the plot's bottom edge — the corner slot also used by the opt-in `settings` gear (off by default)
 const SCROLL_BTN_PROXIMITY_PX = 120; // the button reveals only while the cursor is within this radius of its center
 const MIN_VISIBLE_BARS = 2; // never zoom/pan so far that fewer than this many candles stay on screen (the only pan limit)
-const ZOOM_OUT_MARGIN_BARS = 6; // breathing room at max zoom-out: all bars + this margin fill the width (no thin strip)
 // (The animation time-constants — zoom, fling, scroll, autoscale, live-bar glides — are
 // host-configurable through `VelaOptions.animations`; their defaults live in core/options.)
 // After the candle reveal the indicator models fade in over this long (capped at the reveal's own duration).
@@ -300,6 +301,7 @@ export class NativeRenderer implements IChartRenderer {
     private paneWeights: Record<string, number> = {};
     /** Host-contributed legend actions — held here so a rebuild of the legend re-wires them. */
     private legendActionsProvider: ((indicatorId: string) => LegendActionView[]) | null = null;
+    private drawingActionsProvider: ((drawingId: string) => DrawingActionView[]) | null = null;
     /** Host-contributed legend callouts — held here so a rebuild of the legend re-wires them. */
     private legendCalloutsProvider: ((indicatorId: string) => LegendCalloutView[]) | null = null;
     /** Host override of the legend's fold toggle — held here so a remount re-applies it. */
@@ -474,7 +476,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     readonly name = 'native';
-    readonly features: readonly string[] = ['logScale', 'currentPriceLine', 'priceLabel', 'countdown', 'upColor', 'downColor', 'glow', 'animZoom', 'animPan', 'animScroll', 'animAutoscale', 'animLiveBar', 'intro', 'zoomAnchor', 'axisDrag', 'paneResize', 'freePan', 'candleZOrder', 'candleVisible', 'seriesOrder', 'highlights', 'sessionZones', 'gridlines', 'axisLabels', 'scaleMode', 'invertScale', 'scalePriceOnly', 'paneScales', 'autoScale', 'timezone', 'keyboard', 'historyChords', 'priceStyle', 'shownPriceStyle', 'priceBaseline', 'baselinePrice', 'previousClose', 'settings', 'attribution', 'dialogHost', 'tradeMarkers', 'marks', 'indicatorTitles', 'indicatorValues', 'crosshairOverride', 'drawingsInteractive', 'priceAxisTicks', 'priceAxisSymbolTag', 'scaleSide', 'rangeChips', 'indicatorChips', 'mergeChips', 'legendFolded', 'drawingTooltips'];
+    readonly features: readonly string[] = ['logScale', 'currentPriceLine', 'priceLabel', 'countdown', 'indicatorValueLabels', 'indicatorNameLabels', 'upColor', 'downColor', 'glow', 'animZoom', 'animPan', 'animScroll', 'animAutoscale', 'animLiveBar', 'intro', 'zoomAnchor', 'axisDrag', 'paneResize', 'freePan', 'candleZOrder', 'candleVisible', 'seriesOrder', 'highlights', 'sessionZones', 'gridlines', 'axisLabels', 'scaleMode', 'invertScale', 'scalePriceOnly', 'paneScales', 'autoScale', 'timezone', 'keyboard', 'historyChords', 'priceStyle', 'shownPriceStyle', 'priceBaseline', 'baselinePrice', 'previousClose', 'settings', 'attribution', 'dialogHost', 'tradeMarkers', 'marks', 'indicatorTitles', 'indicatorValues', 'crosshairOverride', 'drawingsInteractive', 'priceAxisTicks', 'priceAxisSymbolTag', 'scaleSide', 'rangeChips', 'mergeChips', 'legendFolded', 'drawingTooltips'];
 
     /** Apply a render feature live — mutate the field + invalidate, no engine re-run. */
     applyFeature(key: string, value: unknown): void {
@@ -497,6 +499,12 @@ export class NativeRenderer implements IChartRenderer {
             case 'countdown':
                 this.scene.showCountdown = Boolean(value);
                 this.syncCountdownTimer();
+                break;
+            case 'indicatorValueLabels':
+                this.scene.showIndicatorValueLabels = Boolean(value);
+                break;
+            case 'indicatorNameLabels':
+                this.scene.showIndicatorNameLabels = Boolean(value);
                 break;
             case 'upColor':
                 this.candleUp = String(value);
@@ -575,9 +583,6 @@ export class NativeRenderer implements IChartRenderer {
                 break;
             case 'rangeChips':
                 this.applyConfig({ priceScale: { rangeChips: Boolean(value) } });
-                break;
-            case 'indicatorChips':
-                this.applyConfig({ priceScale: { indicatorChips: Boolean(value) } });
                 break;
             case 'mergeChips':
                 this.applyConfig({ priceScale: { mergeChips: Boolean(value) } });
@@ -714,6 +719,8 @@ export class NativeRenderer implements IChartRenderer {
             case 'currentPriceLine': return this.scene.showPriceLine;
             case 'priceLabel': return this.scene.showPriceLabel;
             case 'countdown': return this.scene.showCountdown;
+            case 'indicatorValueLabels': return this.scene.showIndicatorValueLabels;
+            case 'indicatorNameLabels': return this.scene.showIndicatorNameLabels;
             case 'upColor': return this.candleUp;
             case 'downColor': return this.candleDown;
             case 'glow': return this.glowAmount;
@@ -737,7 +744,6 @@ export class NativeRenderer implements IChartRenderer {
             case 'rangeChips': return this.scene.showRangeChips;
             case 'legendFolded': return this.legendFolded;
             case 'drawingTooltips': return this.drawingTooltips;
-            case 'indicatorChips': return this.scene.showIndicatorChips;
             case 'mergeChips': return this.scene.mergeChips;
             case 'axisLabels': return this.scene.showAxisLabels;
             case 'scaleMode': return this.scene.scaleMode;
@@ -875,6 +881,13 @@ export class NativeRenderer implements IChartRenderer {
         if (this.settingsDialog?.isOpen()) this.settingsDialog.refresh(this.getConfig());
     }
 
+    /** Port surface: the active symbol's short display name (bare ticker) for axis badges. */
+    setSymbolName(name: string | undefined): void {
+        if (this.scene.symbolName === name) return;
+        this.scene.symbolName = name;
+        this.scheduler?.invalidate(InvalidateLevel.Chrome);
+    }
+
     /** The registered style ids the active symbol's facts rule out (none while unknown). */
     private unavailablePriceStyles(): string[] {
         return priceStyleIds().filter((id) => !priceStyleApplies(id, this.symbolFacts));
@@ -922,9 +935,10 @@ export class NativeRenderer implements IChartRenderer {
                 currentPriceLine: this.scene.showPriceLine,
                 priceLabel: this.scene.showPriceLabel,
                 countdown: this.scene.showCountdown,
+                indicatorValueLabels: this.scene.showIndicatorValueLabels,
+                indicatorNameLabels: this.scene.showIndicatorNameLabels,
                 animateLastPrice: this.animLiveBar.on,
                 rangeChips: this.scene.showRangeChips,
-                indicatorChips: this.scene.showIndicatorChips,
                 mergeChips: this.scene.mergeChips,
             },
             animations: {
@@ -1084,6 +1098,8 @@ export class NativeRenderer implements IChartRenderer {
         this.scene.showPriceLine = next.priceScale.currentPriceLine;
         this.scene.showPriceLabel = next.priceScale.priceLabel;
         this.scene.showCountdown = next.priceScale.countdown;
+        this.scene.showIndicatorValueLabels = next.priceScale.indicatorValueLabels;
+        this.scene.showIndicatorNameLabels = next.priceScale.indicatorNameLabels;
         this.syncCountdownTimer();
         // animations: on/off only — the durations are the host's (EaseSetting remembers them)
         this.animLiveBar.toggle(next.priceScale.animateLastPrice);
@@ -1093,7 +1109,6 @@ export class NativeRenderer implements IChartRenderer {
         this.animAutoscale.toggle(next.animations.autoscale);
         this.intro = { style: next.animations.intro ? this.introOnStyle : false, duration: this.intro.duration || INTRO_DURATION_DEFAULT_MS };
         this.scene.showRangeChips = next.priceScale.rangeChips;
-        this.scene.showIndicatorChips = next.priceScale.indicatorChips;
         this.scene.mergeChips = next.priceScale.mergeChips;
         // legend
         this.legendFolded = next.legend.folded;
@@ -1869,6 +1884,7 @@ export class NativeRenderer implements IChartRenderer {
             setToolbarGutter: (px) => this.setToolbarGutter(px),
         });
         this.userDrawings.historyChords = this.historyChordsEnabled; // may be set before init()
+        this.userDrawings.setDrawingActions(this.drawingActionsProvider); // may be set before init()
         // Honor a layout mode pushed before mount (the shell may set it ahead of the chart build).
         if (this.layoutMode === 'mobile') {
             this.mountContainer?.setAttribute('data-vela-layout', this.layoutMode);
@@ -1967,7 +1983,17 @@ export class NativeRenderer implements IChartRenderer {
             onToggleAuto: (paneId) => this.togglePaneAuto(paneId),
             onToggleLog: (paneId) => {
                 const pane = this.scene.panes.get(paneId);
-                if (pane) this.setPaneLog(paneId, !paneLogScale(this.scene, pane));
+                if (!pane) return;
+                const nextLog = !paneLogScale(this.scene, pane);
+                if (nextLog && paneScaleMode(this.scene, pane) !== 'price') this.setPaneScaleMode(paneId, 'price');
+                this.setPaneLog(paneId, nextLog);
+            },
+            onTogglePercent: (paneId) => {
+                const pane = this.scene.panes.get(paneId);
+                if (!pane) return;
+                const nextPct = paneScaleMode(this.scene, pane) !== 'percent';
+                if (nextPct && paneLogScale(this.scene, pane)) this.setPaneLog(paneId, false);
+                this.setPaneScaleMode(paneId, nextPct ? 'percent' : 'price');
             },
         });
 
@@ -2095,6 +2121,7 @@ export class NativeRenderer implements IChartRenderer {
      *  repaints. */
     setLocalization(i18n: Translator, root: RendererRootAttributes): void {
         this.i18n = i18n;
+        this.chrome.i18n = i18n;
         this.rootAttrs = { lang: root.lang, dir: root.dir };
         this.scene.format = i18n.format;
         this.inputsUI?.setI18n(i18n);
@@ -2246,7 +2273,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     // ── price data ──
-    setBars(bars: OHLCV[], opts?: { preserveView?: boolean }): void {
+    setBars(bars: OHLCV[], opts?: { preserveView?: boolean; variableDuration?: boolean }): void {
         if (this.introRaf != null) { cancelAnimationFrame(this.introRaf); this.introRaf = null; this.modelAlpha = 1; } // a re-set interrupts a running reveal
         // A series replacement invalidates the forming-bar glide: after an in-place market
         // switch the NEW market's forming bar shares the same bucket open-time, so a stale
@@ -2256,9 +2283,14 @@ export class NativeRenderer implements IChartRenderer {
         this.liveEaseTime = 0;
         const prevBars = this.bars;
         const prevHeadTime = prevBars[0]?.time;
-        this.bars = normalizeBars(bars);
+        this.scene.variableDuration = opts?.variableDuration === true;
+        this.bars = normalizeBars(bars, this.scene.variableDuration);
         this.scene.bars = this.bars;
         this.coords.setBars(this.bars.map((b) => b.time));
+        // The newest candle may already prove this device's clock slow (see ClockCorrection).
+        // Variable-duration bars (ticks) are not aligned to wall-clock periods, so skip it.
+        const newest = this.bars[this.bars.length - 1];
+        if (newest && !this.scene.variableDuration) clockCorrection.observeCandle(newest.time, this.coords.barInterval);
         // The bar array's head may have moved (a history-backfill prepend) — re-derive
         // every mounted model's anchor offset against the new indices.
         for (const model of this.scene.indicators.values()) this.refreshAnchorOffset(model);
@@ -2315,14 +2347,14 @@ export class NativeRenderer implements IChartRenderer {
     updateBar(bar: OHLCV): void {
         const n = this.bars.length;
         const last = this.bars[n - 1];
-        if (last && bar.time === last.time) {
+        if (last && isSameBar(last, bar)) {
             this.bars[n - 1] = bar; // actual forming bar — the ease target
             if (!this.animLiveBar.on || this.liveEaseTime !== bar.time) {
                 this.syncLiveEase(bar); // glide off, or the first tick of this bar: snap
             } else {
                 this.animator.start(); // glide the displayed high/low/close toward this tick
             }
-        } else if (!last || bar.time > last.time) {
+        } else if (!last || isNewerBar(bar, last)) {
             // The newest bar is scrolled off the right edge (and no glide is bringing it
             // back): the user is reading history — hold the view on the same bars instead of
             // sliding it along with every new one.
@@ -2335,6 +2367,9 @@ export class NativeRenderer implements IChartRenderer {
             if (this.coords.barInterval > 0) this.coords.appendBar(bar.time);
             else this.coords.setBars(this.bars.map((b) => b.time));
             if (holdView) this.coords.setViewport({ ...vp, rightOffset: vp.rightOffset - 1 });
+            // A candle landing before the device clock reaches its open proves the clock
+            // slow — learned before this frame paints, so the countdown never reads `01:04`.
+            if (!this.scene.variableDuration) clockCorrection.observeCandle(bar.time, this.coords.barInterval);
         } else {
             return;
         }
@@ -2554,7 +2589,9 @@ export class NativeRenderer implements IChartRenderer {
             this.vpvrActive = true; // the VPVR layer follows the indicator's presence
             this.vpvrHidden = false;
         }
-        if (model.ownScale) this.refreshAxisWidth();
+        const hadOwnScale = this.scene.indicatorScales.has(model.id);
+        if (!model.ownScale && hadOwnScale) this.scene.dropIndicatorScale(model.id);
+        if (model.ownScale || hadOwnScale) this.refreshAxisWidth();
         this.syncLegendOrder();
         this.paneControls?.refresh();
         this.scheduler.invalidate(InvalidateLevel.Full);
@@ -2637,6 +2674,11 @@ export class NativeRenderer implements IChartRenderer {
     setLegendActions(provider: ((indicatorId: string) => LegendActionView[]) | null): void {
         this.legendActionsProvider = provider;
         this.inputsUI?.setLegendActions(provider);
+    }
+
+    setDrawingActions(provider: ((drawingId: string) => DrawingActionView[]) | null): void {
+        this.drawingActionsProvider = provider;
+        this.userDrawings?.setDrawingActions(provider);
     }
 
     setLegendCallouts(provider: ((indicatorId: string) => LegendCalloutView[]) | null): void {
@@ -2934,8 +2976,8 @@ export class NativeRenderer implements IChartRenderer {
 
     /**
      * Bound the viewport so the user can't zoom/pan into a useless state:
-     *  - zoom OUT no further than "all bars + a small margin fill the width" (no thin strip
-     *    of compressed candles floating in whitespace);
+     *  - zoom OUT no further than {@link MIN_BAR_SPACING}, whatever the series length: a
+     *    short series shrinks to a narrow band with the empty past and future around it;
      *  - zoom IN no further than keeping ≥ {@link MIN_VISIBLE_BARS} candles on screen;
      *  - pan no further than a bounded right whitespace / the same minimum visible.
      * Applied at every viewport write (drag, wheel, fling, time-axis drag, keyboard).
@@ -2946,16 +2988,12 @@ export class NativeRenderer implements IChartRenderer {
         if (n <= 1 || W <= 0) return { barSpacing: clampBarSpacing(barSpacing), rightOffset };
         const minVisible = Math.min(MIN_VISIBLE_BARS, n);
         // Bars-on-screen depends on the EFFECTIVE pitch (barSpacing × spacing multiplier), so fold
-        // the multiplier into these bar-count limits — else a >1 multiplier would let the user zoom
-        // in past minVisible, or zoom out to a thin strip that no longer fills the width.
+        // the multiplier into the bar-count limit — else a >1 multiplier would let the user zoom
+        // in past minVisible.
         const scale = this.coords.spacingScale;
-        // bar spacing: max keeps ≥ minVisible bars on screen; min keeps all bars + a margin within the width.
+        // bar spacing: max keeps ≥ minVisible bars on screen; min is the fixed floor.
         const maxBs = Math.min(MAX_BAR_SPACING, W / (minVisible * scale));
-        // The breathing room is at least the configured right margin, so every bar AND that
-        // margin fit at full zoom-out (a framed 'ALL' preset keeps its oldest bars on screen).
-        const room = Math.max(ZOOM_OUT_MARGIN_BARS, this.scene.style.margins.right);
-        const minBs = Math.max(MIN_BAR_SPACING, Math.min(maxBs, W / ((n + room) * scale)));
-        const bs = Math.max(minBs, Math.min(maxBs, barSpacing));
+        const bs = Math.max(MIN_BAR_SPACING, Math.min(maxBs, barSpacing));
         // right offset: the ONLY pan limit is keeping ≥ minVisible candles on screen. Panning left
         // can push the data far left (lots of right whitespace) until just minVisible remain; panning
         // right can scroll into the oldest bars until just minVisible remain at the right edge.
@@ -3703,7 +3741,18 @@ export class NativeRenderer implements IChartRenderer {
                 continue; // markers carry no scalar readout
             }
             if (value == null || !Number.isFinite(value)) continue;
-            rows.push({ label: this.seriesTitle(s, model), value: this.dataWindowFmt(value, pane, surface === 'legend' ? 'legend' : 'dataWindow'), color });
+            const fmtSurface: FormatSurface = surface === 'legend' ? 'legend' : 'dataWindow';
+            let formatted: string;
+            if (pane && model.percentBaseline === 'own') {
+                const sc = this.scene.scaleFor(model, pane);
+                const pct = percentScaleForModel(this.scene, pane, model);
+                formatted = pct
+                    ? formatAxisValue(sc, pane.bounds.height, value, pct, undefined, pane.axisFormat, this.scene.format, fmtSurface)
+                    : formatPriceLabel(sc, pane.bounds.height, value, undefined, this.scene.format, fmtSurface);
+            } else {
+                formatted = this.dataWindowFmt(value, pane, fmtSurface);
+            }
+            rows.push({ label: this.seriesTitle(s, model), value: formatted, color });
         }
         return rows;
     }
@@ -3939,6 +3988,7 @@ export class NativeRenderer implements IChartRenderer {
             this.userDrawings?.seriesGateway
                 ? (tf, from, to) => this.userDrawings!.seriesGateway!.seriesInRange(tf, from, to)
                 : undefined,
+            (paneId) => paneId === PRICE_PANE_ID && this.scene.priceMintick ? tickDecimals(this.scene.priceMintick) || 2 : undefined,
         );
     }
 
@@ -4074,12 +4124,27 @@ export class NativeRenderer implements IChartRenderer {
         const s1 = Math.max(i1, Math.ceil(vr.to));
         // Percent mode: the reference is the first visible bar's close (the common idiom).
         this.scene.percentBaseline = this.bars[i0]?.close ?? 0;
+        this.scene.modelPercentBaselines.clear();
         const panes = this.scene.orderedPanes();
         const pricePane = panes.find((p) => p.kind === 'price') ?? null;
         this.chrome.prepare(this.scene, this.coords, this.theme); // wire drawing resolvers for priceRange
         const animating = this.animator.active;
         const margins = this.scene.style.margins;
         for (const pane of panes) {
+            const models = this.scene.indicatorsForPane(pane.id);
+            // A merged (own-scale) indicator does NOT contribute to the pane master scale.
+            const masterModels = models.filter((m) => m.ownScale !== true);
+            // Percent baseline for THIS pane (the first visible value it measures change from):
+            // computed before autoscale so `percentBaseline: 'own'` overlays can rebase into the
+            // pane's percentage window (and stays fresh during horizontal pans in manual mode).
+            pane.percentBaseline = pane.kind === 'price'
+                ? (this.bars[i0]?.close ?? 0)
+                : this.firstVisibleValue(masterModels, i0, i1);
+            for (const m of masterModels) {
+                if (m.percentBaseline !== 'own') continue;
+                const ownBase = this.firstVisibleValue([m], i0, i1);
+                if (ownBase !== 0 && Number.isFinite(ownBase)) this.scene.modelPercentBaselines.set(m.id, ownBase);
+            }
             // Manual mode (price-axis drag / vertical pan): render the user's window
             // verbatim and skip autoscale entirely for this pane.
             if (pane.manualScale) {
@@ -4088,9 +4153,6 @@ export class NativeRenderer implements IChartRenderer {
                 pane.initialized = true;
                 continue;
             }
-            const models = this.scene.indicatorsForPane(pane.id);
-            // A merged (own-scale) indicator does NOT contribute to the pane master scale.
-            const masterModels = models.filter((m) => m.ownScale !== true);
             // User drawings do not expand the scale (placing one in the empty margin
             // must not yank the window to follow the cursor). Pine drawings still fold in.
             let dr = this.chrome.paneDrawingsRange(masterModels, this.scene, pane === pricePane, vr, this.drawingWindow(vr));
@@ -4112,15 +4174,16 @@ export class NativeRenderer implements IChartRenderer {
             // price lines and Pine drawings paint where they fall (off the edge when outside it).
             // With the bars out of the scale there is nothing else to fit, so it does not apply.
             const priceOnly = pane === pricePane && this.scene.scalePriceOnly && includeCandles;
+            const panePct = percentScaleFor(this.scene, pane);
+            const ownBaselineIds = new Set(masterModels.filter((m) => m.percentBaseline === 'own').map((m) => m.id));
+            const valueScaleOf = (id: string): number => {
+                if (!panePct || !ownBaselineIds.has(id)) return 1;
+                const ownBase = this.scene.modelPercentBaselines.get(id);
+                return ownBase != null && ownBase !== 0 ? panePct.baseline / ownBase : 0;
+            };
             pane.scaleTarget = priceOnly
                 ? computePaneScale([], this.bars, true, i0, s1, null, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins)
-                : computePaneScale(masterModels, this.bars, includeCandles, i0, s1, dr, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins);
-            // Percent baseline for THIS pane (the first visible value it measures change from):
-            // the first visible bar close on the price pane, else the master series' first
-            // visible value. 0 ⇒ no reference yet, so the axis falls back to absolute.
-            pane.percentBaseline = pane.kind === 'price'
-                ? (this.bars[i0]?.close ?? 0)
-                : this.firstVisibleValue(masterModels, i0);
+                : computePaneScale(masterModels, this.bars, includeCandles, i0, s1, dr, paneLogScale(this.scene, pane), (id) => this.scene.offsetOf(id), margins, valueScaleOf);
             // The volume layer is a bespoke renderer layer with no model series, so on its own
             // pane the master scale would be the empty {0,1} placeholder (axis reads "0.50").
             // Drive it from the visible volume instead, matching the columns' bottom-anchored
@@ -4232,9 +4295,9 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Re-frame after a series replacement (a symbol/timeframe switch): keep the user's
      *  zoom (bar spacing), re-anchor the newest bars at the configured right margin.
-     *  `clampViewport`'s fit-all-bars floor deliberately does NOT apply — a progressive
-     *  head may still be backfilling toward the previous depth, and raising the spacing
-     *  to its temporary bar count would lose the zoom this exists to keep. */
+     *  The spacing is kept as it is, never re-derived from the new series' bar count — a
+     *  progressive head may still be backfilling toward the previous depth, and fitting
+     *  its temporary bar count would lose the zoom this exists to keep. */
     private reframeKeepZoom(): void {
         this.animator?.stop(); // a hard re-frame cancels any in-flight gesture
         this.panVelocity = 0;
@@ -4472,7 +4535,7 @@ export class NativeRenderer implements IChartRenderer {
         }));
     }
 
-    /** Thin projection of the panes for the axis A/L hover buttons (top-to-bottom order). */
+    /** Thin projection of the panes for the axis %/L/A hover buttons (top-to-bottom order). */
     private axisScaleViews(): AxisScaleView[] {
         return this.scene.orderedPanes().map((p) => ({
             id: p.id,
@@ -4481,6 +4544,7 @@ export class NativeRenderer implements IChartRenderer {
             collapsed: p.collapsed,
             auto: p.manualScale == null,
             log: paneLogScale(this.scene, p),
+            percent: paneScaleMode(this.scene, p) === 'percent',
         }));
     }
 
@@ -4555,26 +4619,30 @@ export class NativeRenderer implements IChartRenderer {
         }
     }
 
-    /** The first visible value a study pane measures percent-change from: the earliest finite
-     *  value at bar `i0` across its master series (line-like value, else a candle/bar close).
-     *  0 when none is available yet — the axis then falls back to absolute. */
     /** The visible logical range as an epoch-ms window (two bars of slack) — what the marker
      *  labels of a frame are sliced to. */
     private drawingWindow(vr: { from: number; to: number }): { from: number; to: number } {
         return drawingTimeWindow(this.coords, vr);
     }
 
-    private firstVisibleValue(models: IndicatorModel[], i0: number): number {
+    /** The first visible value a study pane (or an `own`-baseline model) measures percent-change
+     *  from: scans from `i0` forward up to `i1` so a secondary series whose history starts
+     *  partway through the viewport still anchors at its first visible bar. 0 when none. */
+    private firstVisibleValue(models: IndicatorModel[], i0: number, i1 = i0): number {
         for (const m of models) {
             const off = this.scene.offsetOf(m.id);
             for (const s of m.series) {
                 if (s.overlay === true) continue; // renders on the price pane, not this one
                 if (isLineLikeSeries(s)) {
-                    const v = s.points[i0 - off]?.value;
-                    if (v != null && Number.isFinite(v)) return v;
+                    for (let i = i0; i <= i1; i += 1) {
+                        const v = s.points[i - off]?.value;
+                        if (v != null && Number.isFinite(v) && v !== 0) return v;
+                    }
                 } else if (s.kind === 'candle' || s.kind === 'bar') {
-                    const b = s.bars[i0 - off];
-                    if (b && Number.isFinite(b.close)) return b.close;
+                    for (let i = i0; i <= i1; i += 1) {
+                        const b = s.bars[i - off];
+                        if (b && Number.isFinite(b.close) && b.close !== 0) return b.close;
+                    }
                 }
             }
         }
@@ -4888,6 +4956,10 @@ export function applyPatch(model: IndicatorModel, patch: ScenePatch): void {
         if (patch.fills) model.fills = patch.fills;
         if (patch.tables) model.tables = patch.tables;
         if (patch.trades) model.trades = patch.trades;
+        if (patch.fills) model.fills = patch.fills;
+        if (patch.backgrounds) model.backgrounds = patch.backgrounds;
+        if (patch.priceLines) model.priceLines = patch.priceLines;
+        if (patch.barColors) model.barColors = patch.barColors;
         return;
     }
     for (const id of patch.removed) {
@@ -4961,14 +5033,25 @@ function asScaleMode(v: unknown): ScaleMode {
     return v === 'percent' || v === 'indexed' ? v : 'price';
 }
 
-/** Sort ascending + dedupe by time (last write wins). */
-function normalizeBars(bars: OHLCV[]): OHLCV[] {
-    const sorted = [...bars].sort((a, b) => a.time - b.time);
+/** Sort ascending + dedupe (last write wins). Variable-duration series (tick charts)
+ *  preserve distinct bars that open in the same millisecond, collapsing only bars that
+ *  explicitly share the same `(time, seq)` identity. */
+function normalizeBars(bars: OHLCV[], preserveDuplicateTimes = false): OHLCV[] {
+    const sorted = [...bars].sort((a, b) => a.time - b.time || (a.seq ?? 0) - (b.seq ?? 0));
     const out: OHLCV[] = [];
     for (const bar of sorted) {
         const last = out[out.length - 1];
-        if (last && last.time === bar.time) out[out.length - 1] = bar;
-        else out.push(bar);
+        if (last && last.time === bar.time) {
+            if (!preserveDuplicateTimes) {
+                out[out.length - 1] = bar;
+                continue;
+            }
+            if (last.seq !== undefined && bar.seq !== undefined && last.seq === bar.seq) {
+                out[out.length - 1] = bar;
+                continue;
+            }
+        }
+        out.push(bar);
     }
     return out;
 }

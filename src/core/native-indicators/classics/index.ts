@@ -10,6 +10,7 @@ import { trendSpecs } from './trend';
 import { volatilitySpecs } from './volatility';
 import { volumeSpecs } from './volume';
 import { overlaySpecs } from './overlays';
+import { correlationSpecs } from './correlation';
 
 /**
  * The classic indicator catalog — the standard technical-analysis studies every
@@ -25,6 +26,7 @@ export const classicSpecs: ClassicIndicatorSpec[] = [
     ...volatilitySpecs,
     ...volumeSpecs,
     ...overlaySpecs,
+    ...correlationSpecs,
 ];
 
 /** Picker group per family — the catalog reads as a study library, not one long list. */
@@ -32,6 +34,7 @@ const FAMILY_CATEGORY: ReadonlyArray<readonly [ClassicIndicatorSpec[], MessageLi
     [averageSpecs, INDICATOR_CATEGORIES.movingAverages],
     [bandSpecs, INDICATOR_CATEGORIES.bands],
     [oscillatorSpecs, INDICATOR_CATEGORIES.oscillators],
+    [correlationSpecs, INDICATOR_CATEGORIES.oscillators],
     [trendSpecs, INDICATOR_CATEGORIES.trend],
     [volatilitySpecs, INDICATOR_CATEGORIES.volatility],
     [volumeSpecs, INDICATOR_CATEGORIES.volume],
