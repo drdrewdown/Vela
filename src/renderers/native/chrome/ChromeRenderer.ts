@@ -19,7 +19,7 @@ import { DrawingSceneRenderer, modelDrawingSet, type DrawingSet, type TimeWindow
 import { renderTradeMarkers } from '../../shared/trade-markers';
 import type { TradeExecution } from '../../../core/model/trades';
 import { paneAxisTicks, formatAxisValue, timeTicks } from './ticks';
-import { AXIS_MERGED_W, PANE_SEPARATOR_PX, canvasWidthPx, scaleColumnX } from './axisLayout';
+import { AXIS_MASTER_W, AXIS_MERGED_W, PANE_SEPARATOR_PX, canvasWidthPx, scaleColumnX } from './axisLayout';
 import { parseColor, readableText } from '../backend/gl/color';
 import { PriceAxisTickSource } from './priceAxisTicks';
 import { countdownText } from './countdown';
@@ -540,8 +540,10 @@ export class ChromeRenderer {
                     let valueBox: ScaleChip['boxPrice'] | null = null;
                     let nameBox: ScaleChip['boxTag'] | null = null;
                     if (showValues || t.solidPill) {
-                        const x = scaleColumnX(isLeft ? 'left' : 'right', fullW - dataW, fullW, t.column) + 1;
                         const w = ctx.measureText(t.text).width + TAG_PAD;
+                        // Against the column's plot-side edge, so the chip meets its name on either side.
+                        const column = scaleColumnX(isLeft ? 'left' : 'right', fullW - dataW, fullW, t.column);
+                        const x = isLeft ? column + (t.column === 0 ? AXIS_MASTER_W : AXIS_MERGED_W) - w - 1 : column + 1;
                         ctx.fillStyle = fill;
                         ctx.fillRect(x, chipTop, w, TAG_H);
                         ctx.fillStyle = tagTextColor(fill, theme.background);
