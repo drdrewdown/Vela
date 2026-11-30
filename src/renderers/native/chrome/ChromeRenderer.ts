@@ -584,9 +584,11 @@ export class ChromeRenderer {
         ctx.textAlign = 'start';
     }
 
-    /** What a plot's name label reads: the indicator's short name, plus the plot's own name
-     *  when the indicator tags more than one plot (`BB Upper`, `BB Basis`). */
+    /** What a plot's name label reads: the label the plot gives itself (`scaleLabel`), else the
+     *  indicator's short name, plus the plot's own name when the indicator tags more than one
+     *  plot (`BB Upper`, `BB Basis`). */
     private tagName(m: IndicatorModel, s: LineLikeSeries, plots: number): string {
+        if (s.scaleLabel) return s.scaleLabel;
         const short = m.displayShorttitle ?? m.shorttitle;
         const indicator = textOf(this.i18n, short ?? m.displayTitle ?? m.title);
         if (plots <= 1) return indicator;

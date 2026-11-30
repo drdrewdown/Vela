@@ -106,6 +106,9 @@ interface SeriesBase {
      *  study whose lines are levels rather than a reading of price — bands, anchors — opts
      *  out so the scale shows only what the trader reads there. */
     scaleChip?: boolean;
+    /** What this plot's name label on the price scale reads, as given: the indicator's name
+     *  is not put before it. For a plot whose own name already says what it is. */
+    scaleLabel?: string;
 }
 
 export interface LineLikeSeries extends SeriesBase {
