@@ -820,10 +820,11 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
             currentPriceLine: isBool(ps.currentPriceLine) ? ps.currentPriceLine : base.priceScale.currentPriceLine,
             priceLabel: isBool(ps.priceLabel) ? ps.priceLabel : base.priceScale.priceLabel,
             countdown: isBool(ps.countdown) ? ps.countdown : base.priceScale.countdown,
-            // `indicatorChips` is the name this switch was saved under before the two were one: a
-            // document that still carries it keeps its choice until it is saved again.
+            // `indicatorChips` is the switch a document was saved with before the two were one. Its
+            // chip carried the value and the plot's name, so a document that still has it keeps
+            // its choice for both until it is saved again.
             indicatorValueLabels: isBool(ps.indicatorValueLabels) ? ps.indicatorValueLabels : isBool(ps.indicatorChips) ? ps.indicatorChips : base.priceScale.indicatorValueLabels,
-            indicatorNameLabels: isBool(ps.indicatorNameLabels) ? ps.indicatorNameLabels : base.priceScale.indicatorNameLabels,
+            indicatorNameLabels: isBool(ps.indicatorNameLabels) ? ps.indicatorNameLabels : isBool(ps.indicatorChips) ? ps.indicatorChips : base.priceScale.indicatorNameLabels,
             animateLastPrice: isBool(ps.animateLastPrice) ? ps.animateLastPrice : base.priceScale.animateLastPrice,
             rangeChips: isBool(ps.rangeChips) ? ps.rangeChips : base.priceScale.rangeChips,
             mergeChips: isBool(ps.mergeChips) ? ps.mergeChips : base.priceScale.mergeChips,

@@ -23,6 +23,15 @@ describe('price-scale chips', () => {
         expect(mergeConfig(base, { priceScale: { indicatorChips: false, indicatorValueLabels: true } } as never).priceScale.indicatorValueLabels).toBe(true);
     });
 
+    it('a document saved with the old indicatorChips switch keeps the name beside each chip', () => {
+        // The chip that switch drew always carried its plot's name, so the choice covers both labels.
+        const base = new NativeRenderer().getConfig();
+        expect(base.priceScale.indicatorNameLabels).toBe(false);
+        expect(mergeConfig(base, { priceScale: { indicatorChips: true } } as never).priceScale.indicatorNameLabels).toBe(true);
+        expect(mergeConfig(base, { priceScale: { indicatorChips: true, indicatorNameLabels: false } } as never).priceScale.indicatorNameLabels).toBe(false);
+        expect(mergeConfig(base, { priceScale: { indicatorChips: false } } as never).priceScale.indicatorNameLabels).toBe(false);
+    });
+
     it('the market symbol is handed to the renderer, never read from the window', () => {
         const r = new NativeRenderer();
         r.setMarketSymbol('aether:MNQ');
