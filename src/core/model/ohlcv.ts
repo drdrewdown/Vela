@@ -17,6 +17,13 @@ export interface OHLCV {
      */
     tradingDay?: Millis;
     /**
+     * The instant the bar closes, on the same clock as `time`, when that is not one bar
+     * interval after it opens: a bar cut short by a trading halt or an early close, or a
+     * session bar, which is as long as its session. Absent, the bar closes at `time` plus the
+     * series' interval. The bar-close countdown counts to it.
+     */
+    closeTime?: Millis;
+    /**
      * Optional monotonic bar identity within a series, for variable-duration series
      * (such as tick bars) where distinct bars may open in the same millisecond. When
      * present on both bars, updates match by `(time, seq)` instead of `time` alone so a

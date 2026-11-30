@@ -22,7 +22,7 @@ import { paneAxisTicks, formatAxisValue, timeTicks } from './ticks';
 import { AXIS_MASTER_W, AXIS_MERGED_W, PANE_SEPARATOR_PX, canvasWidthPx, scaleColumnX } from './axisLayout';
 import { parseColor, readableText } from '../backend/gl/color';
 import { PriceAxisTickSource } from './priceAxisTicks';
-import { countdownText } from './countdown';
+import { barDuration, countdownText } from './countdown';
 import { DARK_THEME } from '../../../core/theme';
 import { clockCorrection } from '../../../core/util/wall-clock';
 import { tagTextColor } from './contrast';
@@ -604,7 +604,7 @@ export class ChromeRenderer {
         const last = scene.bars[n - 1]!;
         const y = coords.priceToY(last.close, pricePane.scale, pricePane.bounds);
         if (y < pricePane.bounds.top || y > pricePane.bounds.top + pricePane.bounds.height) return null;
-        const countdown = scene.showCountdown && !scene.variableDuration && countdownText(last.time, coords.barInterval, seriesNow(clockCorrection.now()), scene.format) !== null;
+        const countdown = scene.showCountdown && !scene.variableDuration && countdownText(last.time, barDuration(last, coords.barInterval), seriesNow(clockCorrection.now()), scene.format) !== null;
         if (!scene.showPriceLabel && !countdown) return null;
         return { top: y - 8, height: scene.showPriceLabel && countdown ? 32 : 16, fixed: true };
     }
@@ -676,8 +676,9 @@ export class ChromeRenderer {
         // corrected clock, not the device's (on a slow device the next candle lands while the
         // device clock still reads before its open), read on the series' clock (bar times are
         // wall-clock instants in the series' zone — see tz.ts). Variable-duration series (tick
-        // charts) have no wall-clock close, so hide it.
-        const cdText = scene.showCountdown && !scene.variableDuration ? countdownText(last.time, interval, seriesNow(clockCorrection.now()), scene.format) : null;
+        // charts) have no wall-clock close, so hide it. A bar that states its own close (a halt
+        // cut it short) is counted down to that.
+        const cdText = scene.showCountdown && !scene.variableDuration ? countdownText(last.time, barDuration(last, interval), seriesNow(clockCorrection.now()), scene.format) : null;
         const showCountdown = cdText !== null;
         const showLabel = scene.showPriceLabel;
         if (!showLabel && !showCountdown) return;

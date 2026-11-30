@@ -1,5 +1,14 @@
 import { ENGLISH_FORMAT } from '../../../core/format/formatters';
 import type { ResolvedFormatters } from '../../../core/format/types';
+import type { OHLCV } from '../../../core/model/ohlcv';
+
+/**
+ * How long `bar` runs from its open to its close on a `barMs` cadence: to its own
+ * `closeTime` when it states one (a bar a halt cut short, a session bar), else `barMs`.
+ */
+export function barDuration(bar: OHLCV, barMs: number): number {
+    return bar.closeTime != null ? bar.closeTime - bar.time : barMs;
+}
 
 /**
  * The countdown-to-bar-close chip's text for a bar opened at `barOpen` on a `barMs`
