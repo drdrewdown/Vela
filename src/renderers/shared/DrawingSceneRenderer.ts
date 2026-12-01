@@ -9,6 +9,7 @@ import type {
     DrawingExtend,
     DrawingGradientStop,
     BoxTextSize,
+    BoxVAlign,
 } from '../../core/model/drawings';
 import type { SeriesSpec, MarkerPoint, MarkerSeries } from '../../core/model/series';
 import type { VelaTheme } from '../../core/options';
@@ -254,6 +255,30 @@ function verticalGradient(ctx: CanvasRenderingContext2D, y0: number, y1: number,
     const g = ctx.createLinearGradient(0, y0, 0, y1);
     for (const s of stops) g.addColorStop(Math.max(0, Math.min(1, s.offset)), s.color);
     return g;
+}
+
+/** A painted text block, in canvas pixels. */
+interface TextRect {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+}
+
+/** Box text laid out for painting: its font and colour, its anchor and lines, and the block it covers. */
+interface BoxTextLayout {
+    font: string;
+    color: string;
+    align: CanvasTextAlign;
+    tx: number;
+    lines: string[];
+    lineH: number;
+    blockTop: number;
+    rect: TextRect;
+}
+
+function overlaps(a: TextRect, b: TextRect): boolean {
+    return Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
 }
 
 /** The colour of the stop nearest a gradient's middle: what a box's default text is read against. */
@@ -602,6 +627,8 @@ export class DrawingSceneRenderer {
 
     // ── boxes ──────────────────────────────────────────────────────────────────
     private drawBoxes(ctx: CanvasRenderingContext2D, W: number, H: number, xOf: (l: number) => number, yOf: (p: number) => number | null): void {
+        // Text blocks already painted by boxes that keep their text off each other (`avoidTextOverlap`).
+        const kept: TextRect[] = [];
         for (const bx of this.set.boxes) {
             let xl = xOf(this.logicalOf(bx.xloc, bx.left));
             let xr = xOf(this.logicalOf(bx.xloc, bx.right));
@@ -637,8 +664,15 @@ export class DrawingSceneRenderer {
             // Aether: a labelled box answers hover on its LABEL only — a trader sweeping the cursor
             // through a zone must not get a tooltip from every rectangle under it. An unlabelled
             // box keeps the whole rectangle as its hit region.
-            const textRect = bx.text ? this.drawBoxText(ctx, bx, left, top, w, h, W) : null;
-            if (bx.tooltip) this.tipRegions.push({ ...(textRect ?? { left, top, right, bottom }), text: bx.tooltip });
+            // A box keeping its text off others answers hover on its text alone: with no clear place
+            // for the text it is not drawn, and the box has no hit region.
+            const text = bx.text ? this.placeBoxText(ctx, bx, left, top, w, h, W, kept) : null;
+            if (text) {
+                this.paintBoxText(ctx, text);
+                if (bx.avoidTextOverlap) kept.push(text.rect);
+            }
+            const silent = !text && !!bx.text && bx.avoidTextOverlap === true;
+            if (bx.tooltip && !silent) this.tipRegions.push({ ...(text?.rect ?? { left, top, right, bottom }), text: bx.tooltip });
         }
     }
 
@@ -657,9 +691,23 @@ export class DrawingSceneRenderer {
         return wrapTextLines(text, maxWidth, (t) => this.measure(ctx, font, t));
     }
 
-    /** Draws the box text; returns the painted text block's rectangle, or null when the
-     *  automatic size finds the box too small to hold readable text. */
-    private drawBoxText(ctx: CanvasRenderingContext2D, bx: DrawingBox, left: number, top: number, w: number, h: number, W = Number.POSITIVE_INFINITY): { left: number; top: number; right: number; bottom: number } | null {
+    /** Where the box text goes: at the box's own `vAlign`, or — for a box with `avoidTextOverlap` — at
+     *  the first of its vertical alignments whose text block shares no pixel with one in `kept`. Null
+     *  when the automatic size finds the box too small for readable text, or no alignment is clear. */
+    private placeBoxText(ctx: CanvasRenderingContext2D, bx: DrawingBox, left: number, top: number, w: number, h: number, W: number, kept: readonly TextRect[]): BoxTextLayout | null {
+        if (!bx.avoidTextOverlap) return this.layoutBoxText(ctx, bx, bx.vAlign, left, top, w, h, W);
+        const order: BoxVAlign[] = [bx.vAlign, ...(['top', 'bottom', 'center'] as const).filter((v) => v !== bx.vAlign)];
+        for (const vAlign of order) {
+            const layout = this.layoutBoxText(ctx, bx, vAlign, left, top, w, h, W);
+            if (!layout) return null;
+            if (!kept.some((r) => overlaps(r, layout.rect))) return layout;
+        }
+        return null;
+    }
+
+    /** The box text laid out at `vAlign`, and the rectangle it covers; null when the automatic size
+     *  finds the box too small to hold readable text. */
+    private layoutBoxText(ctx: CanvasRenderingContext2D, bx: DrawingBox, vAlign: BoxVAlign, left: number, top: number, w: number, h: number, W: number): BoxTextLayout | null {
         const text = bx.text!;
         const family = bx.fontFamily === 'monospace' ? 'monospace' : this.deps.theme.fontFamily || 'sans-serif';
         const variant = `${bx.italic ? 'italic ' : ''}${bx.bold ? 'bold ' : ''}`;
@@ -678,9 +726,7 @@ export class DrawingSceneRenderer {
             const font = `${variant}${size}px ${family}`;
             lines = bx.wrap ? this.wrapText(ctx, font, text, Math.max(1, w - pad * 2)) : text.split('\n');
         }
-        ctx.font = `${variant}${size}px ${family}`;
-        ctx.fillStyle = bx.textColor ?? contrastColor(bx.bgGradient?.length ? middleStop(bx.bgGradient) : bx.bgColor);
-
+        const font = `${variant}${size}px ${family}`;
         const lineH = size * 1.3;
         const blockH = lineH * lines.length;
 
@@ -689,35 +735,34 @@ export class DrawingSceneRenderer {
         // extends into the future sits at the plot's right edge instead of off-canvas.
         const visLeft = Math.max(left, 0);
         const visRight = Math.min(left + w, W);
-        let tx: number;
-        if (bx.hAlign === 'left') {
-            ctx.textAlign = 'left';
-            tx = visLeft + pad;
-        } else if (bx.hAlign === 'right') {
-            ctx.textAlign = 'right';
-            tx = visRight - pad;
-        } else {
-            ctx.textAlign = 'center';
-            tx = (visLeft + visRight) / 2;
-        }
-        ctx.textBaseline = 'middle';
+        const align: CanvasTextAlign = bx.hAlign === 'left' ? 'left' : bx.hAlign === 'right' ? 'right' : 'center';
+        const tx = bx.hAlign === 'left' ? visLeft + pad : bx.hAlign === 'right' ? visRight - pad : (visLeft + visRight) / 2;
         let blockTop: number;
-        if (bx.vAlign === 'top') blockTop = top + pad;
-        else if (bx.vAlign === 'bottom') blockTop = top + h - pad - blockH;
+        if (vAlign === 'top') blockTop = top + pad;
+        else if (vAlign === 'bottom') blockTop = top + h - pad - blockH;
         else blockTop = top + (h - blockH) / 2;
 
-        for (let i = 0; i < lines.length; i += 1) ctx.fillText(lines[i]!, tx, blockTop + (i + 0.5) * lineH);
-
-        const font = `${variant}${size}px ${family}`;
         const textW = Math.max(1, ...lines.map((l) => this.measure(ctx, font, l)));
         const rawLeft = bx.hAlign === 'left' ? tx : bx.hAlign === 'right' ? tx - textW : tx - textW / 2;
         const hit = 3; // a little slack around the glyphs so the hover is forgiving
         return {
-            left: rawLeft - hit,
-            top: blockTop - hit,
-            right: rawLeft + textW + hit,
-            bottom: blockTop + blockH + hit,
+            font,
+            color: bx.textColor ?? contrastColor(bx.bgGradient?.length ? middleStop(bx.bgGradient) : bx.bgColor),
+            align,
+            tx,
+            lines,
+            lineH,
+            blockTop,
+            rect: { left: rawLeft - hit, top: blockTop - hit, right: rawLeft + textW + hit, bottom: blockTop + blockH + hit },
         };
+    }
+
+    private paintBoxText(ctx: CanvasRenderingContext2D, t: BoxTextLayout): void {
+        ctx.font = t.font;
+        ctx.fillStyle = t.color;
+        ctx.textAlign = t.align;
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < t.lines.length; i += 1) ctx.fillText(t.lines[i]!, t.tx, t.blockTop + (i + 0.5) * t.lineH);
     }
 
     // ── labels ───────────────────────────────────────────────────────────────

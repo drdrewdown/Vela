@@ -92,6 +92,10 @@ export interface DrawingBox {
     italic: boolean;
     /** `force_overlay` → render on the price pane regardless of the indicator's pane. */
     overlay?: boolean;
+    /** Keep the text off the text of the boxes drawn before it that set this too: it goes at `vAlign`
+     *  when that is clear, else at the first clear one of the other vertical alignments, else it is not
+     *  drawn (and the box then answers no hover). Off by default: text goes at `vAlign`. */
+    avoidTextOverlap?: boolean;
     /** Ease `top`/`bottom` toward a later run's values (same `id`) with the live-bar glide
      *  (`animations.liveBar`) instead of jumping. Off by default. */
     glide?: boolean;
