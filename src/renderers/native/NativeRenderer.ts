@@ -3767,7 +3767,11 @@ export class NativeRenderer implements IChartRenderer {
         if (bar == null || vol == null || !Number.isFinite(vol)) return [];
         const cfg = this.scene.volumeLayer;
         const color = bar.close >= bar.open ? (cfg?.upColor ?? this.theme.upColor) : (cfg?.downColor ?? this.theme.downColor);
-        return [{ label: this.modelTitle(model), value: this.formatVolume(vol, surface), color }];
+        const rows: DataWindowRow[] = [{ label: this.modelTitle(model), value: this.formatVolume(vol, surface), color }];
+        const ma = cfg?.ma;
+        const avg = ma && ma.values.length === this.bars.length ? ma.values[idx] : undefined;
+        if (ma && avg !== undefined && Number.isFinite(avg)) rows.push({ label: ma.label, value: this.formatVolume(avg, surface), color: ma.color });
+        return rows;
     }
 
     /** Refresh the plot values beside every legend title — the same bar the data window reads

@@ -2143,7 +2143,7 @@ describe('EngineOrchestrator — built-in volume native indicators', () => {
         expect(renderer.volumePushes).toEqual([{ upColor: null, downColor: null, heightFrac: 0.2 }]); // null: the columns follow the candles
         const summary = chart.inspect().indicators.find((s) => s.nativeType === 'volume');
         expect(summary?.native).toBe(true);
-        expect(summary?.inputs).toBe(4); // follow switch + colors + height% drive the settings dialog
+        expect(summary?.inputs).toBe(9); // follow switch + colors + height% + the moving average (on/type/length/color/width)
     });
 
     it('volume: false opts out; a manual add still works and stays single-instance', async () => {

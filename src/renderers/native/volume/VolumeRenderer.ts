@@ -1,7 +1,7 @@
 import type { OHLCV } from '../../../core/model/ohlcv';
 import type { VolumeLayerData } from '../../../core/model/volume-layers';
 import type { CoordinateSystem, PaneBounds } from '../core/CoordinateSystem';
-import { paintVolume } from './paintVolume';
+import { paintVolume, paintVolumeMa } from './paintVolume';
 import { beginPlotFrame } from '../core/plotDirection';
 
 /** Fraction of its own (study) pane the tallest visible volume column fills — leaves a sliver
@@ -80,17 +80,21 @@ export class VolumeRenderer {
         ctx.beginPath();
         ctx.rect(0, bounds.top, coords.width, bounds.height); // clip to the host pane's data area
         ctx.clip();
-        paintVolume(ctx, bars, {
+        const geom = {
             i0,
             i1,
-            xOf: (i) => coords.logicalToX(i),
+            xOf: (i: number) => coords.logicalToX(i),
             halfW: columnHalfWidth(coords.bodySpacing()),
             bottomY: bounds.top + bounds.height,
             // In its own pane the tallest visible bar nearly fills the pane; as a price-pane
             // overlay it occupies the configured bottom fraction.
             maxH: bounds.height * (fillPane ? VOLUME_PANE_FILL_FRAC : data.heightFrac),
             maxVol,
-        }, { up: data.upColor ?? candles.up, down: data.downColor ?? candles.down });
+        };
+        paintVolume(ctx, bars, geom, { up: data.upColor ?? candles.up, down: data.downColor ?? candles.down });
+        // The average keeps the columns' scale (a spike above the visible max clips) and is drawn
+        // only while it is index-aligned with the bars it was computed from.
+        if (data.ma && data.ma.values.length === bars.length) paintVolumeMa(ctx, data.ma.values, geom, data.ma);
         ctx.restore();
     }
 }

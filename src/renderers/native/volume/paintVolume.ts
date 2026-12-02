@@ -47,3 +47,36 @@ export function paintVolume(
     }
     ctx.globalAlpha = 1;
 }
+
+/**
+ * Stroke the moving average of volume over the columns, on the columns' own scale: a value `v`
+ * sits where a column of volume `v` would end. A non-finite value (warm-up, a gap) breaks the
+ * line rather than dropping it to the baseline. Pure — every coordinate comes from `geom`.
+ */
+export function paintVolumeMa(
+    ctx: CanvasRenderingContext2D,
+    values: readonly number[],
+    geom: VolumeGeom,
+    style: { color: string; width: number },
+): void {
+    const { i0, i1, xOf, bottomY, maxH, maxVol } = geom;
+    if (maxVol <= 0 || maxH <= 0) return;
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width;
+    ctx.beginPath();
+    let open = false;
+    for (let i = i0; i <= i1; i += 1) {
+        const v = values[i];
+        if (v === undefined || !Number.isFinite(v)) {
+            open = false;
+            continue;
+        }
+        const x = xOf(i);
+        const y = bottomY - (v / maxVol) * maxH;
+        if (open) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        open = true;
+    }
+    ctx.stroke();
+}

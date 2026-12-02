@@ -5,7 +5,7 @@ import { CoordinateSystem } from '../src/renderers/native/core/CoordinateSystem'
 import { VolumeRenderer } from '../src/renderers/native/volume/VolumeRenderer';
 import { VpvrRenderer } from '../src/renderers/native/vpvr/VpvrRenderer';
 import { VOLUME_FILL_ALPHA } from '../src/renderers/native/volume/paintVolume';
-import { volumeLayerData } from '../src/core/native-indicators/volume/VolumeIndicator';
+import { volumeLayerData, volumeMa, volumeMaAt } from '../src/core/native-indicators/volume/VolumeIndicator';
 
 /**
  * The bespoke volume layers (bottom-anchored volume columns + the visible-range volume
@@ -178,5 +178,80 @@ describe('VpvrRenderer (visible-range volume profile)', () => {
         expect(render([upBar(0, 80)], DATA, false)).toHaveLength(0);
         expect(render([upBar(0, 80)], null as unknown as typeof DATA)).toHaveLength(0);
         expect(render([upBar(0)])).toHaveLength(0); // no volume anywhere → no profile
+    });
+});
+
+describe('the volume moving average', () => {
+    const BOUNDS = { top: 0, height: H };
+
+    interface Stroke { moves: Array<[number, number]>; lines: Array<[number, number]>; style: string; width: number }
+
+    /** A recording 2d context that also captures the path a stroke draws. */
+    function pathCtx(): { ctx: CanvasRenderingContext2D; strokes: Stroke[] } {
+        const strokes: Stroke[] = [];
+        let cur: Stroke = { moves: [], lines: [], style: '', width: 1 };
+        const state = { strokeStyle: '', lineWidth: 1 };
+        const noop = (): void => undefined;
+        const ctx = {
+            set strokeStyle(v: string) { state.strokeStyle = v; },
+            get strokeStyle() { return state.strokeStyle; },
+            set lineWidth(v: number) { state.lineWidth = v; },
+            get lineWidth() { return state.lineWidth; },
+            fillStyle: '', globalAlpha: 1,
+            setTransform: noop, clearRect: noop, save: noop, restore: noop, rect: noop, clip: noop, fillRect: noop,
+            beginPath: () => { cur = { moves: [], lines: [], style: '', width: 1 }; },
+            moveTo: (x: number, y: number) => cur.moves.push([x, y]),
+            lineTo: (x: number, y: number) => cur.lines.push([x, y]),
+            stroke: () => strokes.push({ ...cur, style: state.strokeStyle, width: state.lineWidth }),
+        } as unknown as CanvasRenderingContext2D;
+        return { ctx, strokes };
+    }
+
+    function render(bars: OHLCV[], values: number[]): Stroke[] {
+        const layer = new VolumeRenderer();
+        const { ctx, strokes } = pathCtx();
+        layer.mount({ width: W, height: H, getContext: () => ctx } as unknown as HTMLCanvasElement);
+        const data = { upColor: null, downColor: null, heightFrac: 0.2, ma: { values, color: '#FFAA00', width: 2, label: 'SMA 2' } };
+        layer.render({ bars, data, visible: true, coords: makeCoords(bars.length), bounds: BOUNDS, fillPane: false, candles: { up: '#0000FF', down: '#FF00FF' } });
+        return strokes;
+    }
+
+    it('is off by default and carries its own label, colour and width when on', () => {
+        expect(volumeLayerData({}).ma).toBeUndefined();                 // an unchanged chart pushes an unchanged payload
+        expect(volumeLayerData({ showMa: false }, [1, 2]).ma).toBeUndefined();
+        expect(volumeLayerData({ showMa: true, maType: 'EMA', maLength: 9, maColor: '#123456', maWidth: 3 }, [1, 2]).ma)
+            .toEqual({ values: [1, 2], color: '#123456', width: 3, label: 'EMA 9' });
+    });
+
+    it('is drawn on the columns’ own scale: a value sits where a column of that volume would end', () => {
+        const strokes = render([upBar(0, 50), upBar(1, 100), upBar(2, 25)], [Number.NaN, 75, 62.5]);
+        expect(strokes).toHaveLength(1);
+        const maxH = H * 0.2;
+        const ys = [...strokes[0]!.moves, ...strokes[0]!.lines].map(([, y]) => y);
+        expect(ys).toEqual([H - (75 / 100) * maxH, H - (62.5 / 100) * maxH]);
+        expect(strokes[0]!.style).toBe('#FFAA00');
+        expect(strokes[0]!.width).toBe(2);
+    });
+
+    it('breaks the line across a gap instead of dropping it to the baseline', () => {
+        const strokes = render([upBar(0, 50), upBar(1, 100), upBar(2, 25), upBar(3, 40)], [60, 70, Number.NaN, 30]);
+        expect(strokes[0]!.moves).toHaveLength(2);
+        expect(strokes[0]!.lines).toHaveLength(1);
+    });
+
+    it('draws nothing while its values are not aligned with the bars', () => {
+        expect(render([upBar(0, 50), upBar(1, 100)], [60])).toHaveLength(0);
+    });
+
+    it('the live update of one bar gives the same value as recomputing the whole series', () => {
+        const vol = [5, 7, Number.NaN, 4, 6, 9, 3, 8, 2, 10];
+        for (const type of ['SMA', 'EMA'] as const) {
+            const whole = volumeMa(vol, type, 3);
+            const live: number[] = [];
+            for (let i = 0; i < vol.length; i += 1) live.push(volumeMaAt(vol, live, i, type, 3));
+            expect(live.map((v) => (Number.isFinite(v) ? Number(v.toFixed(9)) : v))).toEqual(
+                whole.map((v) => (Number.isFinite(v) ? Number(v.toFixed(9)) : v)),
+            );
+        }
     });
 });

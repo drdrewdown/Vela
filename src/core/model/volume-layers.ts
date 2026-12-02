@@ -14,6 +14,18 @@ export interface VolumeLayerData {
     downColor: string | null;
     /** Pane-height fraction (0..1) the tallest VISIBLE bar occupies (the layer's own scale). */
     heightFrac: number;
+    /** A moving average of volume drawn over the columns on their own scale; `null` when off. */
+    ma?: VolumeMaData | null;
+}
+
+/** The volume moving-average line: one value per chart bar (NaN while warming up or across a gap). */
+export interface VolumeMaData {
+    /** Index-aligned to the chart's bars. */
+    values: readonly number[];
+    color: string;
+    width: number;
+    /** Legend label, e.g. `SMA 20`. */
+    label: string;
 }
 
 /** `setNativeData('vpvr', …)`: right-anchored visible-range volume-by-price profile. */

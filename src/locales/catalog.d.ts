@@ -2147,6 +2147,12 @@ export interface VelaCoreMessageCatalog {
     'indicator.volume.followCandles.tooltip': string;
     'indicator.volume.heightPct': string;
     'indicator.volume.heightPct.tooltip': string;
+    'indicator.volume.maColor': string;
+    'indicator.volume.maLength': string;
+    'indicator.volume.maType': string;
+    'indicator.volume.maWidth': string;
+    'indicator.volume.showMa': string;
+    'indicator.volume.showMa.tooltip': string;
     'indicator.volume.title': string;
     'indicator.volume.upColor': string;
     'indicator.volumeFlowIndicator.bearColor': string;
