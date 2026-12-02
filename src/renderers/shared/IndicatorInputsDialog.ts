@@ -464,6 +464,7 @@ export class IndicatorInputsDialog {
         if (inp.type === 'bool') {
             return buildFieldControl({ kind: 'switch', id, checked: Boolean(current), onChange: (v) => emit(v) }).el;
         }
+        if (inp.type === 'timeframe') return this.selectPairs(id, timeframeChoices(inp.options, inp.display?.options).map((o) => ({ value: o.value, label: this.t(o.label) })), String(current), emit);
         if (inp.options && inp.options.length > 0) {
             const labels = inp.display?.options;
             const pairs = inp.options.map((o) => {
@@ -488,7 +489,6 @@ export class IndicatorInputsDialog {
             }).el;
         }
         if (inp.type === 'symbol') return this.buildSymbol(id, String(current), emit);
-        if (inp.type === 'timeframe') return this.selectPairs(id, TIMEFRAME_OPTIONS.map((o) => ({ value: o.value, label: this.t(o.label) })), String(current), emit);
         if (inp.type === 'session') return this.buildSession(id, String(current), emit);
         if (inp.type === 'time') return this.buildTime(id, Number(current) || 0, emit);
         if (inp.type === 'text_area') {
@@ -1185,6 +1185,18 @@ const TIMEFRAME_OPTIONS: readonly { value: string; label: MessageLike }[] = [
     { value: 'W', label: msg('chart.indicatorSettings.timeframe.week', '1 week') },
     { value: 'M', label: msg('chart.indicatorSettings.timeframe.month', '1 month') },
 ];
+
+/** The choices an `input.timeframe` offers: its `options`, in their order, when it names any (Pine's
+ *  `input.timeframe(options=[...])`), else the full list. Each is labelled by the input's own display label
+ *  when it gives one, else as in the full list, else as itself. */
+function timeframeChoices(
+    options: readonly string[] | undefined,
+    labels: Readonly<Record<string, MessageLike>> | undefined,
+): readonly { value: string; label: MessageLike }[] {
+    const known = (value: string): MessageLike => labels?.[value] ?? TIMEFRAME_OPTIONS.find((o) => o.value === value)?.label ?? value;
+    if (!options?.length) return labels ? TIMEFRAME_OPTIONS.map((o) => ({ value: o.value, label: known(o.value) })) : TIMEFRAME_OPTIONS;
+    return options.map((value) => ({ value, label: known(value) }));
+}
 
 /** HH:MM options at 30-minute steps (`00:00` … `23:30`) for the session + time dropdowns. */
 const TIME_OPTIONS: readonly { value: string; label: string }[] = Array.from({ length: 48 }, (_, i) => {

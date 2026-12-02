@@ -219,6 +219,25 @@ describe('IndicatorInputsDialog — dropdown width', () => {
         expect(field('kind').closest('.vela-ind-hug')!.parentElement!.classList.contains('vela-field-inline-item')).toBe(true);
     });
 
+    it('a timeframe input with options offers only those choices, in their order (Pine input.timeframe options)', () => {
+        openDialog({
+            inputs: [{ key: 'tf', title: 'Timeframe', type: 'timeframe', defval: '', options: ['', '5', '60', '240', 'D'] }],
+        });
+        expect(sizerLines('tf')).toEqual(['Chart', '5 minutes', '1 hour', '4 hours', '1 day']);
+    });
+
+    it('a timeframe input keeps the display labels its host gives its choices', () => {
+        openDialog({
+            inputs: [{ key: 'tf', title: 'Timeframe', type: 'timeframe', defval: '', options: ['', '60'], display: { options: { '': 'Same as chart', '60': 'Hourly' } } }],
+        });
+        expect(sizerLines('tf')).toEqual(['Same as chart', 'Hourly']);
+    });
+
+    it('a timeframe input without options keeps the full list', () => {
+        openDialog({ inputs: [{ key: 'tf', title: 'Timeframe', type: 'timeframe', defval: '' }] });
+        expect(sizerLines('tf')).toHaveLength(14);
+    });
+
     it('stops at half the screen on mobile, where labels share the row', () => {
         openDialog({ props: [EXECUTION] }, true);
         expect(field('script_execution').closest('.vela-ind-hug')!.hasAttribute('data-mobile')).toBe(true);
