@@ -1,12 +1,10 @@
 import type { DrawingTable, TableCell, TablePosition } from '../../core/model/drawings';
 import type { VelaTheme } from '../../core/options';
-import { fontPxOf, tableHasContent, mergeRenderPlan } from './TableOverlay';
+import { fontPxOf, tableHasContent, mergeRenderPlan, cellPaddingOf } from './TableOverlay';
 import type { LabelTipRegion } from './DrawingSceneRenderer';
 
-// Mirrors the DOM TableOverlay's box model: 2px 6px cell padding, a 6px anchor
-// margin, and the browser's default ~1.2 line height for `white-space: pre` text.
-const PAD_X = 6;
-const PAD_Y = 2;
+// Mirrors the DOM TableOverlay's box model: the table's cell padding (`cellPaddingOf`),
+// a 6px anchor margin, and the browser's default ~1.2 line height for `white-space: pre` text.
 const MARGIN = 6;
 const LINE_HEIGHT = 1.2;
 
@@ -73,6 +71,7 @@ export function paintTable(ctx: CanvasRenderingContext2D, t: DrawingTable, args:
     for (const h of layout.rowH) rowY.push(rowY[rowY.length - 1]! + h);
 
     // Cell backgrounds + text.
+    const pad = cellPaddingOf(t);
     const prevBaseline = ctx.textBaseline;
     const prevAlign = ctx.textAlign;
     ctx.textBaseline = 'middle';
@@ -93,8 +92,8 @@ export function paintTable(ctx: CanvasRenderingContext2D, t: DrawingTable, args:
             ctx.fillStyle = cell.textColor ?? args.theme.textColor;
             const lines = text.split('\n');
             const blockH = lines.length * px * LINE_HEIGHT;
-            const blockTop = cell.vAlign === 'top' ? ry + PAD_Y : cell.vAlign === 'bottom' ? ry + rh - PAD_Y - blockH : ry + (rh - blockH) / 2;
-            const tx = cell.hAlign === 'left' ? rx + PAD_X : cell.hAlign === 'right' ? rx + rw - PAD_X : rx + rw / 2;
+            const blockTop = cell.vAlign === 'top' ? ry + pad.y : cell.vAlign === 'bottom' ? ry + rh - pad.y - blockH : ry + (rh - blockH) / 2;
+            const tx = cell.hAlign === 'left' ? rx + pad.x : cell.hAlign === 'right' ? rx + rw - pad.x : rx + rw / 2;
             ctx.textAlign = cell.hAlign;
             lines.forEach((line, i) => ctx.fillText(line, tx, blockTop + (i + 0.5) * px * LINE_HEIGHT));
         }
@@ -150,14 +149,15 @@ function layoutTable(ctx: CanvasRenderingContext2D, t: DrawingTable, args: Table
     }
     if (boxes.length === 0) return null;
 
+    const pad = cellPaddingOf(t);
     const sizeOf = (cell: TableCell): { w: number; h: number } => {
         const px = fontPxOf(cell.textSize);
         ctx.font = cellFont(cell, px, args.theme);
         const lines = (cell.text ?? '').split('\n');
         let maxW = 0;
         for (const line of lines) maxW = Math.max(maxW, ctx.measureText(line).width);
-        let w = Math.ceil(maxW) + 2 * PAD_X;
-        let h = Math.ceil(lines.length * px * LINE_HEIGHT) + 2 * PAD_Y;
+        let w = Math.ceil(maxW) + 2 * pad.x;
+        let h = Math.ceil(lines.length * px * LINE_HEIGHT) + 2 * pad.y;
         if (cell.width) w = Math.max(w, (cell.width / 100) * args.plotWidth);
         if (cell.minWidth) w = Math.max(w, cell.minWidth);
         if (cell.height) h = Math.max(h, (cell.height / 100) * args.paneHeight);

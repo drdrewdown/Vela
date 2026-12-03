@@ -281,4 +281,8 @@ export interface DrawingTable {
     merges: TableMerge[];
     /** `force_overlay` → anchor to the price pane regardless of the indicator's pane. */
     overlay?: boolean;
+    /** Space between each cell's edge and its text, in CSS pixels: `x` on the left and right,
+     *  `y` above and below. Absent → 6 across and 2 down. Not a Pine `table.new` argument — a
+     *  host that builds its own tables sets it to pack a dense grid or open one up. */
+    cellPadding?: { x: number; y: number };
 }

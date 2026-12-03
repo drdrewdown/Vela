@@ -10,6 +10,20 @@ const SIZE_PX: Record<BoxTextSize, number> = {
     huge: 20,
 };
 
+/** Cell padding when a table sets none: 6px left and right, 2px above and below. */
+const DEFAULT_CELL_PADDING = { x: 6, y: 2 };
+
+/** A table's cell padding in px (`DrawingTable.cellPadding`, else the default); a negative
+ *  or non-finite side reads as 0. Both table renderers measure and paint with it. */
+export function cellPaddingOf(t: DrawingTable): { x: number; y: number } {
+    const p = t.cellPadding ?? DEFAULT_CELL_PADDING;
+    return { x: sideOf(p.x), y: sideOf(p.y) };
+}
+
+function sideOf(v: number): number {
+    return Number.isFinite(v) ? Math.max(0, v) : 0;
+}
+
 /** Font size in px: a Pine integer `text_size` passes through as-is. */
 export function fontPxOf(size: TableCell['textSize']): number {
     if (typeof size === 'number') return size > 0 ? size : SIZE_PX.auto;
@@ -140,6 +154,7 @@ export class TableOverlay {
         const plotW = Math.max(0, (this.root.clientWidth || this.container.clientWidth) - b.rightAxis);
         const paneH = b.height;
 
+        const pad = cellPaddingOf(t);
         const cellBorder = t.borderColor && t.borderWidth > 0 ? `${t.borderWidth}px solid ${t.borderColor}` : 'none';
         for (let r = 0; r < t.rows; r += 1) {
             const tr = document.createElement('tr');
@@ -161,7 +176,7 @@ export class TableOverlay {
                 }
                 Object.assign(td.style, {
                     border: cellBorder,
-                    padding: '2px 6px',
+                    padding: `${pad.y}px ${pad.x}px`,
                     background: cell.bgColor ?? 'transparent',
                     color: cell.textColor ?? this.theme.textColor,
                     textAlign: cell.hAlign,
