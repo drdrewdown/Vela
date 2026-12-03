@@ -20,6 +20,16 @@ export function cellPaddingOf(t: DrawingTable): { x: number; y: number } {
     return { x: sideOf(p.x), y: sideOf(p.y) };
 }
 
+/** Inset from the pane edges when a table sets none: 6px from each edge. */
+const DEFAULT_MARGIN = { x: 6, y: 6 };
+
+/** A table's inset from its pane's edges in px (`DrawingTable.margin`, else the default); a
+ *  negative or non-finite side reads as 0. Both table renderers anchor with it. */
+export function marginOf(t: DrawingTable): { x: number; y: number } {
+    const m = t.margin ?? DEFAULT_MARGIN;
+    return { x: sideOf(m.x), y: sideOf(m.y) };
+}
+
 function sideOf(v: number): number {
     return Number.isFinite(v) ? Math.max(0, v) : 0;
 }
@@ -136,7 +146,7 @@ export class TableOverlay {
         // Frame as the wrapper's border: an OUTER stroke around the table's outline,
         // never covered by cell backgrounds (an inset shadow on the table would be).
         if (t.frameColor && t.frameWidth > 0) wrap.style.border = `${t.frameWidth}px solid ${t.frameColor}`;
-        this.anchor(wrap, t.position, b);
+        this.anchor(wrap, t.position, b, marginOf(t));
 
         const table = document.createElement('table');
         Object.assign(table.style, {
@@ -205,19 +215,18 @@ export class TableOverlay {
     /**
      * Position the wrapper at a Pine `position.*` corner/edge of the table's PANE
      * (not the whole chart), inset past the right price axis so it never overlaps
-     * the Y-axis labels.
+     * the Y-axis labels, and inset from those edges by the table's margin.
      */
-    private anchor(el: HTMLElement, position: TablePosition, b: { top: number; height: number; rightAxis: number }): void {
-        const m = 6;
+    private anchor(el: HTMLElement, position: TablePosition, b: { top: number; height: number; rightAxis: number }, m: { x: number; y: number }): void {
         const containerH = this.root.clientHeight || this.container.clientHeight;
         const paneBottom = b.top + b.height;
 
-        if (position.startsWith('top')) el.style.top = `${b.top + m}px`;
-        else if (position.startsWith('bottom')) el.style.bottom = `${Math.max(0, containerH - paneBottom) + m}px`;
+        if (position.startsWith('top')) el.style.top = `${b.top + m.y}px`;
+        else if (position.startsWith('bottom')) el.style.bottom = `${Math.max(0, containerH - paneBottom) + m.y}px`;
         else el.style.top = `${b.top + b.height / 2}px`; // middle of the pane
 
-        if (position.endsWith('left')) el.style.left = `${m}px`;
-        else if (position.endsWith('right')) el.style.right = `${b.rightAxis + m}px`; // clear the Y axis
+        if (position.endsWith('left')) el.style.left = `${m.x}px`;
+        else if (position.endsWith('right')) el.style.right = `${b.rightAxis + m.x}px`; // clear the Y axis
         else el.style.left = `calc(50% - ${b.rightAxis / 2}px)`; // center of the plot area
 
         const tx = position.endsWith('center') ? '-50%' : '0';

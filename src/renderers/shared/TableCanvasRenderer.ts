@@ -1,11 +1,10 @@
 import type { DrawingTable, TableCell, TablePosition } from '../../core/model/drawings';
 import type { VelaTheme } from '../../core/options';
-import { fontPxOf, tableHasContent, mergeRenderPlan, cellPaddingOf } from './TableOverlay';
+import { fontPxOf, tableHasContent, mergeRenderPlan, cellPaddingOf, marginOf } from './TableOverlay';
 import type { LabelTipRegion } from './DrawingSceneRenderer';
 
 // Mirrors the DOM TableOverlay's box model: the table's cell padding (`cellPaddingOf`),
-// a 6px anchor margin, and the browser's default ~1.2 line height for `white-space: pre` text.
-const MARGIN = 6;
+// its anchor margin (`marginOf`), and the browser's default ~1.2 line height for `white-space: pre` text.
 const LINE_HEIGHT = 1.2;
 
 /** Geometry the painter anchors against — all in PANE-RELATIVE pixels
@@ -49,7 +48,7 @@ export function paintTable(ctx: CanvasRenderingContext2D, t: DrawingTable, args:
     if (!layout || layout.w <= 0 || layout.h <= 0) return;
 
     const fw = t.frameColor && t.frameWidth > 0 ? t.frameWidth : 0;
-    const { x, y } = anchorOrigin(t.position, layout.w + 2 * fw, layout.h + 2 * fw, args);
+    const { x, y } = anchorOrigin(t.position, marginOf(t), layout.w + 2 * fw, layout.h + 2 * fw, args);
     const x0 = x + fw;
     const y0 = y + fw;
 
@@ -193,16 +192,22 @@ function layoutTable(ctx: CanvasRenderingContext2D, t: DrawingTable, args: Table
 }
 
 /** Top-left of the table's OUTER box (frame included) for a Pine `position.*` anchor —
- *  the same 6px margins and axis-clearing insets the DOM overlay computes. */
-function anchorOrigin(position: TablePosition, totalW: number, totalH: number, args: TablePaintArgs): { x: number; y: number } {
+ *  the same edge margins and axis-clearing insets the DOM overlay computes. */
+function anchorOrigin(
+    position: TablePosition,
+    margin: { x: number; y: number },
+    totalW: number,
+    totalH: number,
+    args: TablePaintArgs,
+): { x: number; y: number } {
     let y: number;
-    if (position.startsWith('top')) y = MARGIN;
-    else if (position.startsWith('bottom')) y = args.paneHeight - MARGIN - totalH;
+    if (position.startsWith('top')) y = margin.y;
+    else if (position.startsWith('bottom')) y = args.paneHeight - margin.y - totalH;
     else y = args.paneHeight / 2 - totalH / 2;
     const left = args.plotLeft ?? 0;
     let x: number;
-    if (position.endsWith('left')) x = left + MARGIN;
-    else if (position.endsWith('right')) x = left + args.plotWidth - MARGIN - totalW;
+    if (position.endsWith('left')) x = left + margin.x;
+    else if (position.endsWith('right')) x = left + args.plotWidth - margin.x - totalW;
     else x = left + args.plotWidth / 2 - totalW / 2;
     return { x, y };
 }

@@ -285,4 +285,10 @@ export interface DrawingTable {
      *  `y` above and below. Absent → 6 across and 2 down. Not a Pine `table.new` argument — a
      *  host that builds its own tables sets it to pack a dense grid or open one up. */
     cellPadding?: { x: number; y: number };
+    /** Inset of the table from its pane's edges, in CSS pixels: `x` from the left or right edge
+     *  of the plot area, `y` from the top or bottom edge of the pane; the centred axis of a
+     *  `*_center` or `middle_*` position ignores it. Absent → 6 from each edge. Not a Pine
+     *  `table.new` argument — a host that builds its own tables sets it to tuck one into a
+     *  corner or stand it clear of another. */
+    margin?: { x: number; y: number };
 }
