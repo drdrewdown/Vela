@@ -248,7 +248,10 @@ export class IndicatorDrawingSlices {
             beginPlotFrame(ctx, dpr);
             ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
             const tipsFrom = this.tips.length;
-            for (const e of entries) this.paintEntry(ctx, e, coords, dataW, theme);
+            // Tables read above every drawing on the slice, as Pine draws them over all of a
+            // chart's drawings: every entry's drawings first, then every entry's tables.
+            for (const e of entries) this.paintEntry(ctx, e, coords, dataW, theme, 'drawings');
+            for (const e of entries) if (e.tables.length > 0) this.paintEntry(ctx, e, coords, dataW, theme, 'tables');
             state.inputs = inputs;
             state.version = this.nextVersion++;
             state.tips = this.tips.slice(tipsFrom);
@@ -261,7 +264,8 @@ export class IndicatorDrawingSlices {
         return out;
     }
 
-    private paintEntry(ctx: CanvasRenderingContext2D, e: SliceEntry, coords: CoordinateSystem, dataW: number, theme: VelaTheme): void {
+    /** Paints one entry's drawing set, or its tables, against its pane. */
+    private paintEntry(ctx: CanvasRenderingContext2D, e: SliceEntry, coords: CoordinateSystem, dataW: number, theme: VelaTheme, part: 'drawings' | 'tables'): void {
         const isLeft = coords.leftOffsetPx > 0; // the scale docks left
         const fullW = ctx.canvas.width / coords.dpr;
         const axisW = fullW - dataW;
@@ -273,18 +277,19 @@ export class IndicatorDrawingSlices {
         ctx.beginPath();
         ctx.rect(clipX, 0, dataW, pane.bounds.height);
         ctx.clip();
-        this.drawScene.setSet(e.set, e.indexOffset);
-        this.drawScene.render(
-            ctx,
-            isLeft ? fullW : dataW,
-            pane.bounds.height,
-            (l) => coords.logicalToX(l),
-            (price) => coords.priceToY(price, pane.scale, pane.bounds) - pane.bounds.top,
-        );
-        paneTips.push(...this.drawScene.labelTipRegions());
-        // Tables paint over the model's other drawings — the pane-corner dashboard reads
-        // above its own lines/labels, as the DOM overlay used to.
-        for (const t of e.tables) paintTable(ctx, t, { paneHeight: pane.bounds.height, plotWidth: dataW, plotLeft: clipX, theme }, paneTips);
+        if (part === 'drawings') {
+            this.drawScene.setSet(e.set, e.indexOffset);
+            this.drawScene.render(
+                ctx,
+                isLeft ? fullW : dataW,
+                pane.bounds.height,
+                (l) => coords.logicalToX(l),
+                (price) => coords.priceToY(price, pane.scale, pane.bounds) - pane.bounds.top,
+            );
+            paneTips.push(...this.drawScene.labelTipRegions());
+        } else {
+            for (const t of e.tables) paintTable(ctx, t, { paneHeight: pane.bounds.height, plotWidth: dataW, plotLeft: clipX, theme }, paneTips);
+        }
         ctx.restore();
         // Collect this entry's tooltip rects, shifted from pane space into plot space.
         for (const r of paneTips) {
