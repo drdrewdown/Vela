@@ -12,6 +12,7 @@ import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 };
 
 import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
+import { MAX_TEMPLATE_EXTRAS_BYTES } from '../src/workspace/persist';
 
 beforeAll(() => {
     Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
@@ -62,6 +63,26 @@ describe('indicatorTemplateExtras', () => {
         ws.setActiveCell('c1');
         expect(ws.saveIndicatorTemplate('Bare', { includeExtras: true }).ok).toBe(true);
         expect('extras' in ws.indicatorTemplates()[0]!).toBe(false);
+    });
+
+    it('a re-save with includeExtras keeps the data it has when there is nothing to capture', () => {
+        const bare = mount();
+        bare.setActiveCell('c1');
+        bare.saveIndicatorTemplate('Synced');
+        bare.setIndicatorTemplateExtras('Synced', { panel: { mode: 'wide' } });
+        expect(bare.saveIndicatorTemplate('Synced', { includeExtras: true }).ok).toBe(true);
+        expect(bare.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'wide' } });
+
+        let data: Record<string, unknown> | null = { panel: { mode: 'dense' } };
+        const ws = mount({ indicatorTemplateExtras: { label: 'Include panel settings', capture: () => data } });
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Held', { includeExtras: true });
+        data = null;
+        ws.saveIndicatorTemplate('Held', { includeExtras: true });
+        expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'dense' } });
+        data = { blob: 'x'.repeat(MAX_TEMPLATE_EXTRAS_BYTES) };
+        ws.saveIndicatorTemplate('Held', { includeExtras: true });
+        expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'dense' } });
     });
 
     it('setIndicatorTemplateExtras sets, clears with null, refuses an unknown name, and announces', () => {

@@ -2009,7 +2009,9 @@ export class VelaWorkspace {
      * Save a cell's indicator set (the active cell's by default) under `name`: an existing
      * name is updated in place, a new one joins while the list is under the cap. The
      * interval is remembered unless told otherwise; the symbol only when asked; the host's
-     * data (`indicatorTemplateExtras`) only with `includeExtras`, captured from that cell.
+     * data (`indicatorTemplateExtras`) only with `includeExtras`, captured from that cell. With
+     * nothing to capture (no option, or no data the template could carry), a saved template
+     * keeps the data it already carries.
      */
     saveIndicatorTemplate(name: string, opts: { cellId?: string; rememberTimeframe?: boolean; rememberSymbol?: boolean; includeExtras?: boolean } = {}): IndicatorTemplateSaveResult {
         const cell = opts.cellId ? this.cellsById.get(opts.cellId) : this.activeId ? this.cellsById.get(this.activeId) : undefined;
@@ -2017,9 +2019,10 @@ export class VelaWorkspace {
         const draft: Omit<IndicatorTemplate, 'createdAt' | 'updatedAt'> = { name, indicators: cell.indicatorLedger() };
         if (opts.rememberTimeframe !== false) draft.timeframe = cell.timeframe;
         if (opts.rememberSymbol) draft.symbol = cell.symbol;
-        if (opts.includeExtras && this.templateExtras) {
-            const extras = sanitizeTemplateExtras(this.templateExtras.capture(cell.id));
-            if (extras) draft.extras = extras;
+        if (opts.includeExtras) {
+            const extras = this.templateExtras ? sanitizeTemplateExtras(this.templateExtras.capture(cell.id)) : null;
+            const kept = extras ?? findTemplate(this.templates, name)?.extras;
+            if (kept) draft.extras = kept;
         }
         const { list, result } = upsertTemplate(this.templates, draft, Date.now());
         if (!result.ok) {
