@@ -207,6 +207,21 @@ describe('the host\'s extras switch', () => {
         expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'narrow' } });
     });
 
+    it('a switch in the open menu moves when it is clicked, without reopening the menu', async () => {
+        const { ws, host } = mount({ symbol: 'BTCUSD', indicatorTemplateExtras: { label: 'Panel settings', capture: () => ({ panel: 1 }) } });
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Mine');
+        await openMenu(chips(host)[0]!);
+        for (const id of ['symbol', 'timeframe', 'extras']) {
+            const before = switchedOn(menuItem(id));
+            await pick(id);
+            expect(switchedOn(menuItem(id)), `${id} after one click`).toBe(!before);
+            await pick(id);
+            expect(switchedOn(menuItem(id)), `${id} after two clicks`).toBe(before);
+        }
+        expect(menuItem('extras').closest('[data-state]')?.getAttribute('data-state')).toBe('open');
+    });
+
     it('switching the extras toggle on with nothing to carry says so', async () => {
         let data: Record<string, unknown> | null = null;
         const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', capture: () => data } });

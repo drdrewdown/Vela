@@ -333,6 +333,14 @@ export class TemplateStrip {
         } else if (id === 'import') this.fileInput.click();
     }
 
+    /** A switch row leaves the menu open: show the template as the switch left it. */
+    private reshowMenu(name: string): void {
+        const row = this.opts.rows().find((r) => r.name === name);
+        if (!row) return;
+        this.menuRow = row;
+        if (this.menu.api.open) this.menu.setItems(templateMenuRows(row, this.opts.i18n, this.opts.extrasLabel));
+    }
+
     private run(id: string): void {
         const row = this.menuRow;
         if (!row) return;
@@ -349,9 +357,11 @@ export class TemplateStrip {
             case 'timeframe':
             case 'symbol':
                 this.opts.onToggleMemory(row.name, id);
+                this.reshowMenu(row.name);
                 break;
             case 'extras':
                 this.opts.onToggleExtras?.(row.name);
+                this.reshowMenu(row.name);
                 break;
             case 'remove':
                 this.opts.onRemove(row.name);
