@@ -14,6 +14,7 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 
 import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
 import { chipLabel, chipTooltip, templateMenuRows } from '../src/widget/template-strip';
+import type { TemplateStripOptions } from '../src/widget/template-strip';
 
 beforeAll(() => {
     Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
@@ -203,6 +204,14 @@ describe('the host\'s extras switch', () => {
         expect(switchedOn(menuItem('extras'))).toBe(false);
         await pick('extras');
         expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'narrow' } });
+    });
+
+    it('a toggle handler typed for the interval and the symbol still fits the options', () => {
+        const flipped: string[] = [];
+        const onToggleMemory = (name: string, key: 'timeframe' | 'symbol'): void => void flipped.push(`${name}:${key}`);
+        const opts: Pick<TemplateStripOptions, 'onToggleMemory'> = { onToggleMemory };
+        opts.onToggleMemory('S', 'symbol');
+        expect(flipped).toEqual(['S:symbol']);
     });
 
     it('Update re-captures the extras of a template that carries them', async () => {

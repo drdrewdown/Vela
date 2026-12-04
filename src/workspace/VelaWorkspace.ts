@@ -2290,8 +2290,13 @@ export class VelaWorkspace {
                 const cell = this.activeId ? this.cellsById.get(this.activeId) : undefined;
                 if (!t || !cell) return;
                 if (key === 'timeframe') this.setIndicatorTemplateMarket(name, { timeframe: t.timeframe ? null : cell.timeframe });
-                else if (key === 'symbol') this.setIndicatorTemplateMarket(name, { symbol: t.symbol ? null : cell.symbol });
-                else if (t.extras) this.setIndicatorTemplateExtras(name, null);
+                else this.setIndicatorTemplateMarket(name, { symbol: t.symbol ? null : cell.symbol });
+            },
+            onToggleExtras: (name) => {
+                const t = findTemplate(this.templates, name);
+                const cell = this.activeId ? this.cellsById.get(this.activeId) : undefined;
+                if (!t || !cell) return;
+                if (t.extras) this.setIndicatorTemplateExtras(name, null);
                 else {
                     const extras = this.templateExtras?.capture(cell.id) ?? null;
                     if (extras) this.setIndicatorTemplateExtras(name, extras);

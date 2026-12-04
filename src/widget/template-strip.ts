@@ -110,10 +110,12 @@ export interface TemplateStripOptions {
     /** A string back is why the rename was refused. */
     onRename: (from: string, to: string) => string | null;
     onRemove: (name: string) => void;
-    /** Flip whether a saved template remembers its interval or its symbol, or carries the host's data. */
-    onToggleMemory: (name: string, key: 'timeframe' | 'symbol' | 'extras') => void;
+    /** Flip whether a saved template remembers its interval or its symbol. */
+    onToggleMemory: (name: string, key: 'timeframe' | 'symbol') => void;
     /** The host's data switch in the save dialog and toggle in the chip menu; absent, neither shows. */
     extrasLabel?: string;
+    /** Flip whether a saved template carries the host's data (the chip menu's `extrasLabel` toggle). */
+    onToggleExtras?: (name: string) => void;
     /** Shown after the switch's label in the save dialog. */
     extrasHint?: () => string | undefined;
     /** The save dialog's starting state of the switch (default off). */
@@ -346,8 +348,10 @@ export class TemplateStrip {
                 break;
             case 'timeframe':
             case 'symbol':
-            case 'extras':
                 this.opts.onToggleMemory(row.name, id);
+                break;
+            case 'extras':
+                this.opts.onToggleExtras?.(row.name);
                 break;
             case 'remove':
                 this.opts.onRemove(row.name);
