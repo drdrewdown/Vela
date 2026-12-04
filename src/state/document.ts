@@ -448,7 +448,7 @@ export function sanitizeIndicatorTemplates(raw: unknown): IndicatorTemplate[] | 
 /** A template's host data: a plain object, deep-copied through JSON, no larger than
  *  {@link MAX_TEMPLATE_EXTRAS_BYTES} serialized. Anything else is null — the template keeps
  *  everything else. */
-function sanitizeTemplateExtras(raw: unknown): Record<string, unknown> | null {
+export function sanitizeTemplateExtras(raw: unknown): Record<string, unknown> | null {
     if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
     let json: string;
     try {

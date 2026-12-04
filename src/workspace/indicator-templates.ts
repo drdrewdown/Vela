@@ -11,6 +11,22 @@ export type IndicatorTemplateSaveResult =
     | { ok: true; template: IndicatorTemplate; replaced: boolean }
     | { ok: false; reason: 'empty-name' | 'full' | 'no-cell' };
 
+/**
+ * A host's own data carried by its indicator templates (the `indicatorTemplateExtras` option):
+ * captured when a template is saved with it switched on, stored whole in the template's
+ * `extras`, and handed back by `indicators:templateApplied`. Vela never reads it.
+ */
+export interface IndicatorTemplateExtrasOptions {
+    /** The save dialog's switch and the chip menu's toggle, e.g. 'Include panel settings'. */
+    label: string;
+    /** Shown after the label in the save dialog, like the interval hint — what would be carried. */
+    hint?: (cellId: string) => string | undefined;
+    /** The save dialog's starting state of the switch. Default false: carrying data is opt-in. */
+    defaultOn?: boolean;
+    /** The host's JSON-safe data for a cell, read at save time while the switch is on; null carries none. */
+    capture: (cellId: string) => Record<string, unknown> | null;
+}
+
 export type IndicatorTemplateApplyResult =
     | { ok: true; cells: string[]; skipped: string[] }
     | { ok: false; reason: 'unknown' | 'no-cell' };

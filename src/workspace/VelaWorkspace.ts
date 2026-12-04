@@ -64,7 +64,7 @@ import { registerBuiltinChartTypes } from '../chart-types/builtins';
 import { PRICE_STYLE_UNAVAILABLE } from '../chart-types/labels';
 import { parseSymbol } from '../data/ProviderRegistry';
 import { syncTargets, syncGroups, pairIdenticalDrawings, drawingLinkContent, rangesWithin, styleConfigPatch, SYNC_KINDS, type SyncKind, type SyncOptions, type SyncSetting } from './sync';
-import { encodeState, decodeState, sanitizeState, sanitizeIndicatorTemplates, MAX_INDICATOR_TEMPLATES, MAX_SETTINGS_TEMPLATES, sanitizeSettingsTemplates, type DrawingToolsState, type IndicatorTemplate, type SettingsTemplate, type WorkspaceState, type WorkspaceStorage } from './persist';
+import { encodeState, decodeState, sanitizeState, sanitizeIndicatorTemplates, sanitizeTemplateExtras, MAX_INDICATOR_TEMPLATES, MAX_SETTINGS_TEMPLATES, sanitizeSettingsTemplates, type DrawingToolsState, type IndicatorTemplate, type SettingsTemplate, type WorkspaceState, type WorkspaceStorage } from './persist';
 import { getNativeIndicator } from '../core/native-indicators/NativeIndicator';
 import type { TemplateChipRow, TemplateStripOptions } from '../widget/template-strip';
 import type { IndicatorLedger } from '../widget/indicators';
@@ -78,6 +78,7 @@ import {
     sameTemplateName,
     upsertTemplate,
     type IndicatorTemplateApplyResult,
+    type IndicatorTemplateExtrasOptions,
     type IndicatorTemplateSaveResult,
 } from './indicator-templates';
 import { cloneSettingsTemplate } from './settings-templates';
@@ -117,6 +118,11 @@ export interface VelaWorkspaceOptions extends Omit<VelaOptions, 'height'>, VelaS
      *  user's saved ones (`builtInIndicatorTemplates()`); a user may save one under a new
      *  name to make it their own. Validated like the document's; at most ten. */
     indicatorTemplates?: readonly IndicatorTemplate[];
+    /** The host's own data a template may carry: captured from the saving cell when a template
+     *  is saved with `includeExtras` (the save dialog's extra switch), kept in the template's
+     *  `extras`, and handed back by `indicators:templateApplied`. Absent: templates carry none
+     *  and the chrome offers no switch. */
+    indicatorTemplateExtras?: IndicatorTemplateExtrasOptions;
     /** Initial layout — a registered id (`'1'`, `'2h'`, `'2v'`, `'4'`, `'8'`, or a
      *  plugin-registered one) or an inline definition. Default `'4'`.
      *
@@ -522,6 +528,8 @@ export class VelaWorkspace {
     private readonly tfLabel: (timeframe: string) => string;
     /** The template strip and the drawer's Templates view are on (`indicatorTemplateStrip` option). */
     private readonly templateStripOn: boolean;
+    /** The host's template data (`indicatorTemplateExtras` option); null when it carries none. */
+    private readonly templateExtras: IndicatorTemplateExtrasOptions | null;
     /** Re-entrancy guard while one cell's remembered settings fan out to the others. */
     private toolDefsBusy = false;
     /** Favorite timeframes — the shared topbar's quick-switch chips, one set for the grid. */
@@ -702,6 +710,7 @@ export class VelaWorkspace {
         }
         this.tfLabel = opts.timeframeLabel ?? timeframeLabel;
         this.templateStripOn = opts.indicatorTemplateStrip !== false;
+        this.templateExtras = opts.indicatorTemplateExtras ?? null;
         this.builtInTemplates = opts.indicatorTemplates
             ? (sanitizeState({ version: 1, layout: '1', charts: [], indicatorTemplates: opts.indicatorTemplates })?.indicatorTemplates ?? [])
             : [];
@@ -1999,14 +2008,19 @@ export class VelaWorkspace {
     /**
      * Save a cell's indicator set (the active cell's by default) under `name`: an existing
      * name is updated in place, a new one joins while the list is under the cap. The
-     * interval is remembered unless told otherwise; the symbol only when asked.
+     * interval is remembered unless told otherwise; the symbol only when asked; the host's
+     * data (`indicatorTemplateExtras`) only with `includeExtras`, captured from that cell.
      */
-    saveIndicatorTemplate(name: string, opts: { cellId?: string; rememberTimeframe?: boolean; rememberSymbol?: boolean } = {}): IndicatorTemplateSaveResult {
+    saveIndicatorTemplate(name: string, opts: { cellId?: string; rememberTimeframe?: boolean; rememberSymbol?: boolean; includeExtras?: boolean } = {}): IndicatorTemplateSaveResult {
         const cell = opts.cellId ? this.cellsById.get(opts.cellId) : this.activeId ? this.cellsById.get(this.activeId) : undefined;
         if (!cell) return { ok: false, reason: 'no-cell' };
         const draft: Omit<IndicatorTemplate, 'createdAt' | 'updatedAt'> = { name, indicators: cell.indicatorLedger() };
         if (opts.rememberTimeframe !== false) draft.timeframe = cell.timeframe;
         if (opts.rememberSymbol) draft.symbol = cell.symbol;
+        if (opts.includeExtras && this.templateExtras) {
+            const extras = sanitizeTemplateExtras(this.templateExtras.capture(cell.id));
+            if (extras) draft.extras = extras;
+        }
         const { list, result } = upsertTemplate(this.templates, draft, Date.now());
         if (!result.ok) {
             if (result.reason === 'full') this.toast(`${this.templates.length} templates already — update or remove one`, 'error');
@@ -2115,6 +2129,24 @@ export class VelaWorkspace {
             if (market.symbol) next.symbol = market.symbol;
             else delete next.symbol;
         }
+        this.templates = this.templates.map((t, i) => (i === idx ? next : t));
+        this.templatesChanged();
+        return true;
+    }
+
+    /**
+     * Set the host data a saved template carries (`indicatorTemplateExtras`), or forget it with
+     * `null`. False when no saved template carries the name, or the data is not a plain object
+     * within `MAX_TEMPLATE_EXTRAS_BYTES` serialized.
+     */
+    setIndicatorTemplateExtras(name: string, extras: Record<string, unknown> | null): boolean {
+        const idx = this.templates.findIndex((t) => sameTemplateName(t.name, name));
+        if (idx < 0) return false;
+        const clean = extras === null ? null : sanitizeTemplateExtras(extras);
+        if (extras !== null && !clean) return false;
+        const next = { ...this.templates[idx]!, updatedAt: Date.now() };
+        if (clean) next.extras = clean;
+        else delete next.extras;
         this.templates = this.templates.map((t, i) => (i === idx ? next : t));
         this.templatesChanged();
         return true;

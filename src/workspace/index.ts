@@ -6,7 +6,7 @@ export type { VelaWorkspaceOptions, WorkspaceEventMap, WorkspaceScriptRun } from
 export { ChartCell } from './ChartCell';
 export type { CellSeed, CellBoot, CellChartDefaults, PooledCellState, CellNativeInfo } from './ChartCell';
 export { ledgersEqual } from './indicator-templates';
-export type { IndicatorTemplateApplyResult, IndicatorTemplateSaveResult } from './indicator-templates';
+export type { IndicatorTemplateApplyResult, IndicatorTemplateExtrasOptions, IndicatorTemplateSaveResult } from './indicator-templates';
 export type { WorkspaceWidgetContext } from './context';
 export { WorkspaceReplay, barClose, lastOpenClosedBy } from './WorkspaceReplay';
 export type { WorkspaceReplayEventMap, WorkspaceReplayStartOptions, WorkspaceReplayHost } from './WorkspaceReplay';
@@ -27,5 +27,5 @@ export type { LayoutDefinition, LayoutRegistration, LayoutShape, TrackSizes } fr
 export { evenTracks, resizeTracks, trackOffsets } from './splitters';
 export { syncTargets, rangesWithin } from './sync';
 export type { SyncKind, SyncSetting, SyncOptions } from './sync';
-export { encodeState, decodeState, sanitizeState, memoryStorageAdapter, MAX_INDICATOR_TEMPLATES, MAX_TEMPLATE_EXTRAS_BYTES, MAX_SETTINGS_TEMPLATES } from './persist';
+export { encodeState, decodeState, sanitizeState, memoryStorageAdapter, MAX_INDICATOR_TEMPLATES, MAX_TEMPLATE_EXTRAS_BYTES, MAX_SETTINGS_TEMPLATES, sanitizeTemplateExtras } from './persist';
 export type { WorkspaceState, CellState, ChartState, PanelsState, DrawingToolsState, IndicatorTemplate, SettingsTemplate, WorkspaceStorage } from './persist';
