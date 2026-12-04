@@ -164,6 +164,32 @@ describe('indicator templates in a workspace', () => {
         expect(booted.indicatorTemplates().map((t) => t.name)).toEqual(['Booted']);
     });
 
+    it('carries a template\'s extras through export, import, a saved document and the presets', () => {
+        const extras = { panel: { v: 1, mode: 'wide' } };
+        const tplDoc = { name: 'Carried', indicators: { manifest: [], natives: ['rsi'] }, extras, createdAt: 1, updatedAt: 2 };
+
+        const first = mountWorkspace();
+        expect(first.importIndicatorTemplates(JSON.stringify({ version: 1, indicatorTemplates: [tplDoc] }))).toEqual({ added: 1, replaced: 0, rejected: 0 });
+        expect(first.indicatorTemplates()[0]!.extras).toEqual(extras);
+        expect(JSON.parse(first.exportIndicatorTemplates()).indicatorTemplates[0].extras).toEqual(extras);
+
+        const saved = JSON.parse(JSON.stringify(first.getState()));
+        const second = mountWorkspace();
+        second.applyState(saved);
+        expect(second.indicatorTemplates()[0]!.extras).toEqual(extras);
+
+        const store = new Map<string, string>();
+        const storage = { get: (k: string) => store.get(k) ?? null, set: (k: string, v: string) => void store.set(k, v) };
+        const persisted = mountWorkspace({ layout: '1', persist: 'tpl-extras', storage });
+        persisted.importIndicatorTemplates(JSON.stringify([tplDoc]));
+        persisted.destroy();
+        const booted = mountWorkspace({ layout: '1', persist: 'tpl-extras', storage });
+        expect(booted.indicatorTemplates()[0]!.extras).toEqual(extras);
+
+        const preset = mountWorkspace({ indicatorTemplates: [tplDoc] });
+        expect(preset.builtInIndicatorTemplates()[0]!.extras).toEqual(extras);
+    });
+
     it('untouched, adds nothing to the saved document', () => {
         expect(mountWorkspace().getState().indicatorTemplates).toBeUndefined();
     });

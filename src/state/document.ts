@@ -90,10 +90,17 @@ export interface IndicatorTemplate {
     timeframe?: string;
     /** The symbol to switch to on apply (canonical prefixed form); absent, the chart keeps its own. */
     symbol?: string;
+    /** Data the host attached to the template (`indicatorTemplateExtras`). Vela stores and returns
+     *  it untouched and never reads it. A JSON object; absent when the template carries none. */
+    extras?: Record<string, unknown>;
     /** Epoch milliseconds. */
     createdAt: number;
     updatedAt: number;
 }
+
+/** The most a template's {@link IndicatorTemplate.extras} may weigh, serialized — host data
+ *  rides every save of the document, so it stays a small record, never a payload. */
+export const MAX_TEMPLATE_EXTRAS_BYTES = 8192;
 
 /** The most settings templates a document keeps — the dialog's Template menu lists them all. */
 export const MAX_SETTINGS_TEMPLATES = 20;
@@ -431,9 +438,26 @@ export function sanitizeIndicatorTemplates(raw: unknown): IndicatorTemplate[] | 
         };
         if (typeof t.timeframe === 'string' && t.timeframe) entry.timeframe = t.timeframe;
         if (typeof t.symbol === 'string' && t.symbol) entry.symbol = t.symbol;
+        const extras = sanitizeTemplateExtras(t.extras);
+        if (extras) entry.extras = extras;
         out.push(entry);
     }
     return out.length > 0 ? out : null;
+}
+
+/** A template's host data: a plain object, deep-copied through JSON, no larger than
+ *  {@link MAX_TEMPLATE_EXTRAS_BYTES} serialized. Anything else is null — the template keeps
+ *  everything else. */
+function sanitizeTemplateExtras(raw: unknown): Record<string, unknown> | null {
+    if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    let json: string;
+    try {
+        json = JSON.stringify(raw);
+    } catch {
+        return null;
+    }
+    if (new TextEncoder().encode(json).length > MAX_TEMPLATE_EXTRAS_BYTES) return null;
+    return JSON.parse(json) as Record<string, unknown>;
 }
 
 /** The saved settings templates, in order: an entry needs a non-empty name and a config
