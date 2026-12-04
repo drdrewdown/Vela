@@ -194,6 +194,11 @@ export interface WorkspaceEventMap extends Record<string, unknown> {
     /** The saved indicator templates changed — saved, updated, renamed, removed, or restored
      *  with a document. Re-read `indicatorTemplates()`. */
     'indicators:templates': undefined;
+    /** A template was applied — by the API, a chip, the drawer or a shortcut — after its
+     *  indicators converged and its remembered interval and symbol switched. `cells` are the
+     *  cells it reached; `extras` is a copy of the host data it carries, null when none. A
+     *  failed apply emits nothing. */
+    'indicators:templateApplied': { name: string; cells: string[]; allCells: boolean; extras: Record<string, unknown> | null };
     /** The saved settings templates changed — saved, updated, removed, or restored with a
      *  document. Re-read `settingsTemplates()`. */
     'settings:templates': undefined;
@@ -2048,7 +2053,14 @@ export class VelaWorkspace {
         if (skipped.size > 0) this.toast(`Skipped ${skipped.size === 1 ? 'a study' : `${skipped.size} studies`} this chart does not have: ${[...skipped].join(', ')}`, 'info', 5000);
         this.markStateDirty();
         this.refreshTemplateStrip();
-        return { ok: true, cells: targets.map((c) => c.id), skipped: [...skipped] };
+        const cells = targets.map((c) => c.id);
+        this.events.emit('indicators:templateApplied', {
+            name: template.name,
+            cells: [...cells],
+            allCells: opts.allCells === true,
+            extras: template.extras ? (JSON.parse(JSON.stringify(template.extras)) as Record<string, unknown>) : null,
+        });
+        return { ok: true, cells, skipped: [...skipped] };
     }
 
     /** Drop a saved template; false when no saved template carries the name. */
