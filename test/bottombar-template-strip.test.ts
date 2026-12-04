@@ -13,6 +13,7 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 };
 
 import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
+import { MAX_TEMPLATE_EXTRAS_BYTES } from '../src/workspace/persist';
 import { chipLabel, chipTooltip, templateMenuRows } from '../src/widget/template-strip';
 import type { TemplateStripOptions } from '../src/widget/template-strip';
 
@@ -204,6 +205,25 @@ describe('the host\'s extras switch', () => {
         expect(switchedOn(menuItem('extras'))).toBe(false);
         await pick('extras');
         expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'narrow' } });
+    });
+
+    it('switching the extras toggle on with nothing to carry says so', async () => {
+        let data: Record<string, unknown> | null = null;
+        const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', capture: () => data } });
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Mine');
+        const toast = () => host.querySelector<HTMLElement>('.vela-toast[data-open]');
+        await openMenu(chips(host)[0]!);
+        await pick('extras');
+        expect('extras' in ws.indicatorTemplates()[0]!).toBe(false);
+        expect(toast()?.textContent).toBe('Panel settings could not be added to the template.');
+        expect(toast()?.dataset.type).toBe('error');
+        data = { blob: 'x'.repeat(MAX_TEMPLATE_EXTRAS_BYTES) };
+        toast()?.removeAttribute('data-open');
+        await openMenu(chips(host)[0]!);
+        await pick('extras');
+        expect('extras' in ws.indicatorTemplates()[0]!).toBe(false);
+        expect(toast()?.textContent).toBe('Panel settings could not be added to the template.');
     });
 
     it('a toggle handler typed for the interval and the symbol still fits the options', () => {

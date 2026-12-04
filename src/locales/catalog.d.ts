@@ -2721,6 +2721,7 @@ export interface VelaCoreMessageCatalog {
     'workspace.sync.interval': string;
     'workspace.sync.style': string;
     'workspace.sync.symbol': string;
+    'workspace.templates.extrasRefused': string;
     'workspace.templates.full': string;
     'workspace.templates.imported': string;
     'workspace.templates.importedSome': string;

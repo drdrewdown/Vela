@@ -2717,6 +2717,7 @@
     "workspace.sync.interval": "Interval",
     "workspace.sync.style": "Style",
     "workspace.sync.symbol": "Symbol",
+    "workspace.templates.extrasRefused": "{label} could not be added to the template.",
     "workspace.templates.full": "Ten templates already — update or remove one.",
     "workspace.templates.imported": "Templates: {added} added, {replaced} updated",
     "workspace.templates.importedSome": "Templates: {added} added, {replaced} updated, {rejected} not taken",

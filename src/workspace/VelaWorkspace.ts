@@ -362,6 +362,7 @@ const TEXT = {
     templateNeedsName: msg('workspace.templates.needsName', 'A template needs a name.'),
     templateNoChart: msg('workspace.templates.noChart', 'No chart to save from.'),
     templateNameTaken: msg('workspace.templates.nameTaken', 'That name is taken or empty.'),
+    templateExtrasRefused: msg('workspace.templates.extrasRefused', '{label} could not be added to the template.'),
     showShortcuts: msg('workspace.keys.showShortcuts', 'Show this shortcuts panel'),
     categoryChart: msg('workspace.keys.category.chart', 'Chart'),
     categoryDrawings: msg('workspace.keys.category.drawings', 'Drawings'),
@@ -2299,7 +2300,9 @@ export class VelaWorkspace {
                 if (t.extras) this.setIndicatorTemplateExtras(name, null);
                 else {
                     const extras = this.templateExtras?.capture(cell.id) ?? null;
-                    if (extras) this.setIndicatorTemplateExtras(name, extras);
+                    if (!extras || !this.setIndicatorTemplateExtras(name, extras)) {
+                        this.toast(this.t(TEXT.templateExtrasRefused, { label: this.templateExtras?.label ?? '' }), 'error');
+                    }
                 }
             },
         };
