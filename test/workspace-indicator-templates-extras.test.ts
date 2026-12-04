@@ -98,4 +98,18 @@ describe('indicatorTemplateExtras', () => {
         expect(ws.setIndicatorTemplateExtras('Nobody', { a: 1 })).toBe(false);
         expect(announced).toBe(2);
     });
+
+    it('setIndicatorTemplateExtras refuses data it cannot carry and keeps what the template has', () => {
+        const ws = mount();
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Mine');
+        ws.setIndicatorTemplateExtras('Mine', { panel: { mode: 'wide' } });
+        let announced = 0;
+        ws.on('indicators:templates', () => announced++);
+        expect(ws.setIndicatorTemplateExtras('Mine', { blob: 'x'.repeat(MAX_TEMPLATE_EXTRAS_BYTES) })).toBe(false);
+        expect(ws.setIndicatorTemplateExtras('Mine', [1, 2] as never)).toBe(false);
+        expect(ws.setIndicatorTemplateExtras('Mine', {})).toBe(false);
+        expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'wide' } });
+        expect(announced).toBe(0);
+    });
 });
