@@ -2599,6 +2599,7 @@
     "widget.templateDialog.saveTitle": "Save indicator template",
     "widget.templateDialog.studies": "{count, plural, one {# study} other {# studies}} on this chart.",
     "widget.templates.builtIn": "Built-in — right-click to save as your own",
+    "widget.templates.carriesExtras": "Carries {label}",
     "widget.templates.copy": "Save as my template…",
     "widget.templates.export": "Export templates…",
     "widget.templates.full": "Ten templates already — update or remove one",

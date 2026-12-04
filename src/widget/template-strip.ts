@@ -31,6 +31,7 @@ const TEXT = {
     rememberInterval: msg('widget.templates.rememberInterval', 'Remember interval'),
     rememberSymbol: msg('widget.templates.rememberSymbol', 'Remember symbol'),
     remove: msg('widget.templates.remove', 'Remove'),
+    carriesExtras: msg('widget.templates.carriesExtras', 'Carries {label}'),
 };
 
 const STYLE_ID = 'vela-widget-template-strip';
@@ -82,6 +83,8 @@ export interface TemplateChipRow {
     builtIn: boolean;
     timeframe?: string;
     symbol?: string;
+    /** The template carries the host's data (`indicatorTemplateExtras`). */
+    extras?: boolean;
     /** The studies' titles, for the chip's tooltip. */
     studies: readonly string[];
     /** `exact`: the active chart shows this set; `drifted`: it last applied this one and has since changed. */
@@ -100,14 +103,21 @@ export interface TemplateStripOptions {
     /** Apply a template to the active chart, or to every chart with the modifier held. */
     onApply: (name: string, allCells: boolean) => void;
     /** Save the active chart's set; a string back is why it was refused. */
-    onSave: (name: string, remember: { timeframe: boolean; symbol: boolean }) => string | null;
-    /** Overwrite a saved template with the active chart's set (its remembered interval/symbol kept). */
+    onSave: (name: string, remember: { timeframe: boolean; symbol: boolean; extras: boolean }) => string | null;
+    /** Overwrite a saved template with the active chart's set (its remembered interval/symbol kept,
+     *  and the host's data captured again when it carries some). */
     onUpdate: (name: string) => void;
     /** A string back is why the rename was refused. */
     onRename: (from: string, to: string) => string | null;
     onRemove: (name: string) => void;
-    /** Flip whether a saved template remembers its interval or its symbol. */
-    onToggleMemory: (name: string, key: 'timeframe' | 'symbol') => void;
+    /** Flip whether a saved template remembers its interval or its symbol, or carries the host's data. */
+    onToggleMemory: (name: string, key: 'timeframe' | 'symbol' | 'extras') => void;
+    /** The host's data switch in the save dialog and toggle in the chip menu; absent, neither shows. */
+    extrasLabel?: string;
+    /** Shown after the switch's label in the save dialog. */
+    extrasHint?: () => string | undefined;
+    /** The save dialog's starting state of the switch (default off). */
+    extrasDefaultOn?: boolean;
     /** How a remembered interval reads on a chip (default: Vela's grammar). */
     timeframeLabel?: (timeframe: string) => string;
     /** A saved chip dropped onto another: move it to that position. */
@@ -124,14 +134,15 @@ export function chipLabel(name: string): string {
     return trimmed.length > CHIP_CHARS ? `${trimmed.slice(0, CHIP_CHARS - 1).trimEnd()}…` : trimmed;
 }
 
-/** A chip's tooltip: the studies, then what the template remembers. */
-export function chipTooltip(row: TemplateChipRow, label: (timeframe: string) => string = timeframeLabel, i18n?: Translator | null): string {
+/** A chip's tooltip: the studies, then what the template remembers and carries. */
+export function chipTooltip(row: TemplateChipRow, label: (timeframe: string) => string = timeframeLabel, i18n?: Translator | null, extrasLabel?: string): string {
     const t = (m: MessageLike, values?: Record<string, string>): string => textOf(i18n, m, values);
     const lines = [row.name, row.studies.length > 0 ? row.studies.join(', ') : t(TEXT.noStudies)];
     const timeframe = row.timeframe ? label(row.timeframe) : '';
     if (row.timeframe && row.symbol) lines.push(t(TEXT.remembersBoth, { timeframe, symbol: row.symbol }));
     else if (row.timeframe) lines.push(t(TEXT.remembersInterval, { timeframe }));
     else if (row.symbol) lines.push(t(TEXT.remembersSymbol, { symbol: row.symbol }));
+    if (row.extras && extrasLabel) lines.push(t(TEXT.carriesExtras, { label: extrasLabel }));
     if (row.builtIn) lines.push(t(TEXT.builtIn));
     return lines.join('\n');
 }
@@ -145,8 +156,8 @@ export function addMenuRows(hasTemplates: boolean, i18n?: Translator | null): Ar
 }
 
 /** Hand the browser a text file to save. */
-/** The right-click menu of a chip, by the chip's kind. */
-export function templateMenuRows(row: TemplateChipRow, i18n?: Translator | null): Array<{ id: string; label: string; checked?: boolean; toggle?: boolean; separatorBefore?: boolean }> {
+/** The right-click menu of a chip, by the chip's kind; the host's data toggle only when it names one. */
+export function templateMenuRows(row: TemplateChipRow, i18n?: Translator | null, extrasLabel?: string): Array<{ id: string; label: string; checked?: boolean; toggle?: boolean; separatorBefore?: boolean }> {
     const t = (m: MessageLike): string => textOf(i18n, m);
     if (row.builtIn) return [{ id: 'copy', label: t(TEXT.copy) }];
     return [
@@ -154,6 +165,7 @@ export function templateMenuRows(row: TemplateChipRow, i18n?: Translator | null)
         { id: 'rename', label: t(TEXT.rename) },
         { id: 'timeframe', label: t(TEXT.rememberInterval), checked: Boolean(row.timeframe), toggle: true, separatorBefore: true },
         { id: 'symbol', label: t(TEXT.rememberSymbol), checked: Boolean(row.symbol), toggle: true },
+        ...(extrasLabel ? [{ id: 'extras', label: extrasLabel, checked: Boolean(row.extras), toggle: true }] : []),
         { id: 'remove', label: t(TEXT.remove), separatorBefore: true },
     ];
 }
@@ -259,7 +271,7 @@ export class TemplateStrip {
         if (row.state === 'exact') b.dataset.active = '1';
         if (row.state === 'drifted') b.dataset.drifted = '1';
         const label = this.opts.timeframeLabel ?? timeframeLabel;
-        b.title = chipTooltip(row, label, this.opts.i18n);
+        b.title = chipTooltip(row, label, this.opts.i18n, this.opts.extrasLabel);
         b.textContent = chipLabel(row.name);
         if (row.timeframe) {
             const tf = doc.createElement('span');
@@ -293,7 +305,7 @@ export class TemplateStrip {
             e.preventDefault();
             e.stopPropagation();
             this.menuRow = row;
-            this.menu.setItems(templateMenuRows(row, this.opts.i18n));
+            this.menu.setItems(templateMenuRows(row, this.opts.i18n, this.opts.extrasLabel));
             this.menu.openAt(e.clientX, e.clientY);
         });
         return b;
@@ -307,6 +319,7 @@ export class TemplateStrip {
             timeframeLabel: (this.opts.timeframeLabel ?? timeframeLabel)(ctx.timeframe),
             symbol: ctx.symbol,
             studies: ctx.studies,
+            ...(this.opts.extrasLabel ? { extras: { label: this.opts.extrasLabel, hint: this.opts.extrasHint?.(), on: this.opts.extrasDefaultOn ?? false } } : {}),
             onSubmit: (n, remember) => this.opts.onSave(n, remember),
         });
     }
@@ -333,6 +346,7 @@ export class TemplateStrip {
                 break;
             case 'timeframe':
             case 'symbol':
+            case 'extras':
                 this.opts.onToggleMemory(row.name, id);
                 break;
             case 'remove':

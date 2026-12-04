@@ -2241,6 +2241,7 @@ export class VelaWorkspace {
             builtIn,
             ...(t.timeframe ? { timeframe: t.timeframe } : {}),
             ...(t.symbol ? { symbol: t.symbol } : {}),
+            ...(t.extras ? { extras: true } : {}),
             studies: titles(t),
             state: active && sameTemplateName(active.name, t.name) ? (active.exact ? 'exact' : 'drifted') : null,
         });
@@ -2256,6 +2257,13 @@ export class VelaWorkspace {
                 return { timeframe: cell?.timeframe ?? '', symbol: cell?.symbol ?? '', studies: cell?.indicatorCount ?? 0 };
             },
             canSave: () => this.templates.length < MAX_INDICATOR_TEMPLATES,
+            ...(this.templateExtras
+                ? {
+                      extrasLabel: this.templateExtras.label,
+                      extrasHint: () => (this.activeId ? this.templateExtras?.hint?.(this.activeId) : undefined),
+                      extrasDefaultOn: this.templateExtras.defaultOn === true,
+                  }
+                : {}),
             onApply: (name, allCells) => this.applyIndicatorTemplateAnnounced(name, allCells),
             onMove: (name, toIndex) => void this.moveIndicatorTemplate(name, toIndex),
             onExport: () => this.exportIndicatorTemplates(),
@@ -2264,13 +2272,13 @@ export class VelaWorkspace {
                 this.toast(this.t(r.rejected > 0 ? TEXT.templatesImportedSome : TEXT.templatesImported, { added: r.added, replaced: r.replaced, rejected: r.rejected }), r.added + r.replaced > 0 ? 'success' : 'info', 3500);
             },
             onSave: (name, remember) => {
-                const res = this.saveIndicatorTemplate(name, { rememberTimeframe: remember.timeframe, rememberSymbol: remember.symbol });
+                const res = this.saveIndicatorTemplate(name, { rememberTimeframe: remember.timeframe, rememberSymbol: remember.symbol, includeExtras: remember.extras });
                 if (res.ok) return null;
                 return this.t(res.reason === 'full' ? TEXT.templateFull : res.reason === 'empty-name' ? TEXT.templateNeedsName : TEXT.templateNoChart);
             },
             onUpdate: (name) => {
                 const t = findTemplate(this.templates, name);
-                if (t) this.saveIndicatorTemplate(t.name, { rememberTimeframe: Boolean(t.timeframe), rememberSymbol: Boolean(t.symbol) });
+                if (t) this.saveIndicatorTemplate(t.name, { rememberTimeframe: Boolean(t.timeframe), rememberSymbol: Boolean(t.symbol), includeExtras: Boolean(t.extras) });
             },
             onRename: (from, to) => (this.renameIndicatorTemplate(from, to) ? null : this.t(TEXT.templateNameTaken)),
             onRemove: (name) => void this.removeIndicatorTemplate(name),
@@ -2279,7 +2287,12 @@ export class VelaWorkspace {
                 const cell = this.activeId ? this.cellsById.get(this.activeId) : undefined;
                 if (!t || !cell) return;
                 if (key === 'timeframe') this.setIndicatorTemplateMarket(name, { timeframe: t.timeframe ? null : cell.timeframe });
-                else this.setIndicatorTemplateMarket(name, { symbol: t.symbol ? null : cell.symbol });
+                else if (key === 'symbol') this.setIndicatorTemplateMarket(name, { symbol: t.symbol ? null : cell.symbol });
+                else if (t.extras) this.setIndicatorTemplateExtras(name, null);
+                else {
+                    const extras = this.templateExtras?.capture(cell.id) ?? null;
+                    if (extras) this.setIndicatorTemplateExtras(name, extras);
+                }
             },
         };
     }

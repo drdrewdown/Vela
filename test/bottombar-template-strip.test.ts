@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The template strip in the bottom bar: a chip per saved template and per preset, the one
 // the active chart shows highlighted (following its studies, their settings and visibility),
-// a click applies, the `+` saves through the dialog, and a host can leave the strip out.
+// a click applies, the `+` saves through the dialog, and a host can leave the strip out. A host
+// with `indicatorTemplateExtras` gets its own switch in the dialog and a toggle in the menu.
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 
 (globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
@@ -128,6 +129,101 @@ describe('the template strip', () => {
         const { host } = mount({ indicatorTemplateStrip: false });
         expect(host.querySelector('.vela-bb-templates')).toBeNull();
         expect(host.querySelector('.vela-widget-bottombar')).not.toBeNull();
+    });
+});
+
+describe('the host\'s extras switch', () => {
+    const switches = () => [...document.querySelectorAll<HTMLElement>('.vela-td-row')];
+    const openSave = (host: HTMLElement, name: string) => {
+        host.querySelector<HTMLButtonElement>('.vela-bb-template-add')!.click();
+        document.querySelector<HTMLInputElement>('input[aria-label="Template name"]')!.value = name;
+    };
+    const commit = () => document.querySelector<HTMLInputElement>('input[aria-label="Template name"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const menuItem = (id: string) => {
+        const rows = [...document.querySelectorAll<HTMLElement>(`li[data-vei-id="${id}"]`)];
+        return rows[rows.length - 1]!;
+    };
+    const switchedOn = (li: HTMLElement) => li.querySelector('.vela-menu-switch')!.hasAttribute('data-on');
+    /** Zag applies an open and a highlight on a later tick. */
+    const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 50));
+    const openMenu = async (chip: HTMLElement) => {
+        chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 30 }));
+        await settled();
+    };
+    const pick = async (id: string) => {
+        const row = menuItem(id);
+        row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 50, clientY: 40 }));
+        await settled();
+        row.click();
+        await settled();
+    };
+
+    it('the save dialog shows a third switch with the host\'s label and hint, off by default', () => {
+        const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', hint: (id: string) => `wide (${id})`, capture: () => ({ panel: 1 }) } });
+        ws.setActiveCell('c1');
+        openSave(host, 'Off');
+        const rows = switches();
+        expect(rows).toHaveLength(3);
+        expect(rows[2]!.querySelector('label')!.textContent).toBe('Panel settings wide (c1)');
+        expect(rows[2]!.querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+        commit();
+        expect('extras' in ws.indicatorTemplates()[0]!).toBe(false);
+    });
+
+    it('switched on, the save carries the captured extras', () => {
+        const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', capture: () => ({ panel: { mode: 'wide' } }) } });
+        ws.setActiveCell('c1');
+        openSave(host, 'On');
+        const input = switches()[2]!.querySelector<HTMLInputElement>('input')!;
+        input.checked = true;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        commit();
+        expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'wide' } });
+    });
+
+    it('without the option the dialog has its two switches only', () => {
+        const { ws, host } = mount();
+        ws.setActiveCell('c1');
+        openSave(host, 'Two');
+        expect(switches()).toHaveLength(2);
+    });
+
+    it('the chip menu toggles the extras: checked when carried, off clears, on captures', async () => {
+        let mode = 'wide';
+        const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', capture: () => ({ panel: { mode } }) } });
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Mine', { includeExtras: true });
+        await openMenu(chips(host)[0]!);
+        expect(menuItem('extras').textContent).toContain('Panel settings');
+        expect(switchedOn(menuItem('extras'))).toBe(true);
+        await pick('extras');
+        expect('extras' in ws.indicatorTemplates()[0]!).toBe(false);
+        mode = 'narrow';
+        await openMenu(chips(host)[0]!);
+        expect(switchedOn(menuItem('extras'))).toBe(false);
+        await pick('extras');
+        expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'narrow' } });
+    });
+
+    it('Update re-captures the extras of a template that carries them', async () => {
+        let mode = 'wide';
+        const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', capture: () => ({ panel: { mode } }) } });
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Mine', { includeExtras: true });
+        mode = 'narrow';
+        await openMenu(chips(host)[0]!);
+        await pick('update');
+        expect(ws.indicatorTemplates()[0]!.extras).toEqual({ panel: { mode: 'narrow' } });
+    });
+
+    it('the tooltip says what the template carries', () => {
+        const { ws, host } = mount({ indicatorTemplateExtras: { label: 'Panel settings', capture: () => ({ panel: 1 }) } });
+        ws.setActiveCell('c1');
+        ws.saveIndicatorTemplate('Mine', { includeExtras: true });
+        expect(chips(host)[0]!.title.split('\n')).toContain('Carries Panel settings');
+        expect(chipTooltip({ name: 'S', builtIn: false, studies: [], state: null, extras: true }, undefined, null, 'Panel settings').split('\n')).toContain('Carries Panel settings');
+        expect(templateMenuRows({ name: 'S', builtIn: false, studies: [], state: null }).map((r) => r.id)).toEqual(['update', 'rename', 'timeframe', 'symbol', 'remove']);
+        expect(templateMenuRows({ name: 'S', builtIn: false, studies: [], state: null, extras: true }, null, 'Panel settings').map((r) => r.id)).toEqual(['update', 'rename', 'timeframe', 'symbol', 'extras', 'remove']);
     });
 });
 

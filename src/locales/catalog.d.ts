@@ -2603,6 +2603,7 @@ export interface VelaCoreMessageCatalog {
     'widget.templateDialog.saveTitle': string;
     'widget.templateDialog.studies': string;
     'widget.templates.builtIn': string;
+    'widget.templates.carriesExtras': string;
     'widget.templates.copy': string;
     'widget.templates.export': string;
     'widget.templates.full': string;

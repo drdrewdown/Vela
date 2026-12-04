@@ -49,8 +49,11 @@ export interface TemplateDialogRequest {
     symbol?: string;
     /** Save mode: how many studies the template would carry. */
     studies?: number;
+    /** Save mode: the host's own switch (its label, an optional hint, its starting state) —
+     *  absent, the dialog shows none and `remember.extras` stays false. */
+    extras?: { label: string; hint?: string; on: boolean };
     /** Commit; a string back is the reason the dialog stays open (shown under the field). */
-    onSubmit: (name: string, remember: { timeframe: boolean; symbol: boolean }) => string | null;
+    onSubmit: (name: string, remember: { timeframe: boolean; symbol: boolean; extras: boolean }) => string | null;
 }
 
 export class TemplateDialog {
@@ -60,7 +63,7 @@ export class TemplateDialog {
     private readonly error: HTMLElement;
     private readonly submit: ButtonHandle;
     private req: TemplateDialogRequest | null = null;
-    private remember = { timeframe: true, symbol: false };
+    private remember = { timeframe: true, symbol: false, extras: false };
 
     private readonly i18n: Translator | null;
     private readonly cancel: ButtonHandle;
@@ -95,7 +98,7 @@ export class TemplateDialog {
 
     open(req: TemplateDialogRequest): void {
         this.req = req;
-        this.remember = { timeframe: req.rememberTimeframe ?? true, symbol: req.rememberSymbol ?? false };
+        this.remember = { timeframe: req.rememberTimeframe ?? true, symbol: req.rememberSymbol ?? false, extras: req.extras?.on ?? false };
         const doc = this.form.ownerDocument;
         this.form.replaceChildren();
         this.relocalize();
@@ -104,6 +107,7 @@ export class TemplateDialog {
         if (req.mode === 'save') {
             this.form.appendChild(this.switchRow(doc, this.t(TEXT.rememberInterval), req.timeframeLabel, this.remember.timeframe, (on) => (this.remember.timeframe = on)));
             this.form.appendChild(this.switchRow(doc, this.t(TEXT.rememberSymbol), req.symbol, this.remember.symbol, (on) => (this.remember.symbol = on)));
+            if (req.extras) this.form.appendChild(this.switchRow(doc, req.extras.label, req.extras.hint, this.remember.extras, (on) => (this.remember.extras = on)));
             if (req.studies !== undefined) {
                 const note = doc.createElement('div');
                 note.className = 'vela-td-note';
