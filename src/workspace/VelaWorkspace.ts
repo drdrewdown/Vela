@@ -2136,8 +2136,8 @@ export class VelaWorkspace {
 
     /**
      * Set the host data a saved template carries (`indicatorTemplateExtras`), or forget it with
-     * `null`. False when no saved template carries the name, or the data is not a plain object
-     * within `MAX_TEMPLATE_EXTRAS_BYTES` serialized.
+     * `null`. False when no saved template carries the name, or the data is not a non-empty
+     * plain object within `MAX_TEMPLATE_EXTRAS_BYTES` serialized.
      */
     setIndicatorTemplateExtras(name: string, extras: Record<string, unknown> | null): boolean {
         const idx = this.templates.findIndex((t) => sameTemplateName(t.name, name));

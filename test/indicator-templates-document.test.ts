@@ -76,6 +76,18 @@ describe('indicator templates in the state document', () => {
         for (const t of kept) expect('extras' in t).toBe(false);
     });
 
+    it('drops extras that serialize to something other than an object, or to an empty one', () => {
+        const kept = sanitizeIndicatorTemplates([
+            tpl('Date', { extras: new Date(0) }),
+            tpl('ListJson', { extras: { toJSON: () => [1, 2] } }),
+            tpl('Nothing', { extras: { toJSON: () => undefined } }),
+            tpl('Empty', { extras: {} }),
+            tpl('Undefined', { extras: { panel: undefined } }),
+        ])!;
+        expect(kept.map((t) => t.name)).toEqual(['Date', 'ListJson', 'Nothing', 'Empty', 'Undefined']);
+        for (const t of kept) expect('extras' in t).toBe(false);
+    });
+
     it('a template without extras decodes exactly as before', () => {
         const kept = sanitizeIndicatorTemplates([tpl('Plain', { timeframe: '5' })])!;
         expect(kept).toEqual([{ name: 'Plain', indicators: ledger, timeframe: '5', createdAt: 1, updatedAt: 2 }]);

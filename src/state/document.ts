@@ -446,18 +446,21 @@ export function sanitizeIndicatorTemplates(raw: unknown): IndicatorTemplate[] | 
 }
 
 /** A template's host data: a plain object, deep-copied through JSON, no larger than
- *  {@link MAX_TEMPLATE_EXTRAS_BYTES} serialized. Anything else is null — the template keeps
- *  everything else. */
+ *  {@link MAX_TEMPLATE_EXTRAS_BYTES} serialized, and still a non-empty plain object once
+ *  copied (a `toJSON` may turn it into something else). Anything else is null — the template
+ *  keeps everything else. */
 export function sanitizeTemplateExtras(raw: unknown): Record<string, unknown> | null {
     if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    let json: string;
+    let json: string | undefined;
     try {
         json = JSON.stringify(raw);
     } catch {
         return null;
     }
-    if (new TextEncoder().encode(json).length > MAX_TEMPLATE_EXTRAS_BYTES) return null;
-    return JSON.parse(json) as Record<string, unknown>;
+    if (json === undefined || new TextEncoder().encode(json).length > MAX_TEMPLATE_EXTRAS_BYTES) return null;
+    const copy: unknown = JSON.parse(json);
+    if (copy == null || typeof copy !== 'object' || Array.isArray(copy) || Object.keys(copy).length === 0) return null;
+    return copy as Record<string, unknown>;
 }
 
 /** The saved settings templates, in order: an entry needs a non-empty name and a config
