@@ -4,6 +4,7 @@ import { mergeConfig } from '../src/renderers/native/core/chartConfig';
 import { CoordinateSystem } from '../src/renderers/native/core/CoordinateSystem';
 import { LEGEND_LEFT_CSS } from '../src/renderers/shared/InputsUI';
 import { AXIS_MASTER_W, AXIS_MERGED_W, masterColumnX, rightGutterPx, scaleColumnX } from '../src/renderers/native/chrome/axisLayout';
+import { viewportTimeTicks } from '../src/renderers/native/chrome/ticks';
 
 // `priceScale.side` is the one place the scale's edge is decided; its pixel consequence is
 // `coords.leftOffsetPx`, which every painter reads instead of a global.
@@ -101,5 +102,32 @@ describe('pane controls and the left-docked scale', () => {
         expect(scaleColumnX('left', axis, 800, 0)).toBe(masterColumnX('left', axis, 800));
         expect(scaleColumnX('left', axis, 800, 1)).toBe(0);
         expect(scaleColumnX('left', axis + AXIS_MERGED_W, 800, 2)).toBe(0); // two merged columns: the outer one at the edge
+    });
+});
+
+describe('time ticks across a compressed gap with the scale docked left', () => {
+    const HOUR = 3_600_000;
+    const ticksFor = (leftOffset: number): number[] => {
+        const lastBar = Date.UTC(2026, 10, 10, 18);
+        const reopening = Date.UTC(2026, 10, 16);
+        const coords = new CoordinateSystem();
+        coords.setSize(300, 300, 1, leftOffset);
+        coords.setBars([lastBar - 3 * HOUR, lastBar - 2 * HOUR, lastBar - HOUR, lastBar, reopening]);
+        coords.setViewport({ barSpacing: 100, rightOffset: 0.15 });
+        return viewportTimeTicks(coords, 'America/New_York', 4).map((tick) => tick.time);
+    };
+
+    it('the visible range is the plot, whichever edge the scale docks on', () => {
+        const range = (leftOffset: number) => {
+            const c = new CoordinateSystem();
+            c.setBars(Array.from({ length: 50 }, (_, i) => i * 60_000));
+            c.setSize(300, 100, 1, leftOffset);
+            return c.visibleLogicalRange();
+        };
+        expect(range(64)).toEqual(range(0));
+    });
+
+    it('picks the date the axis can show by its place in the plot, not on the canvas', () => {
+        expect(ticksFor(64)).toEqual(ticksFor(0));
     });
 });

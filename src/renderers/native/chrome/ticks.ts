@@ -338,7 +338,7 @@ function coalescedGapDates(
                 { time: reopeningDate, unit: monthStart ? 'month' : 'day', major: monthStart };
             ranked.splice(reopeningDate === nextBar ? 0 : landmarks.length, 0, reopening);
         }
-        const visible = ranked.find((tick) => isTimeLabelWithinAxis(coords.timeToX(tick.time), coords.width));
+        const visible = ranked.find((tick) => isTimeLabelWithinAxis(coords.timeToX(tick.time) - coords.leftOffsetPx, coords.width));
         replacements.set(slot, visible ?? ranked[0]!);
     }
     return replacements;

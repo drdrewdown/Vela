@@ -192,7 +192,8 @@ export class CoordinateSystem {
 
     // ── visible ranges ──
     visibleLogicalRange(): { from: number; to: number } {
-        return { from: this.xToLogical(0), to: this.xToLogical(this.widthPx) };
+        const leftOff = this.leftOffsetPx; // 0 unless the scale docks left
+        return { from: this.xToLogical(leftOff), to: this.xToLogical(leftOff + this.widthPx) };
     }
 
     visibleTimeRange(): { from: number; to: number } {
