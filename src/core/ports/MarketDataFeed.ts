@@ -12,15 +12,15 @@ import type { Unsubscribe } from '../util/types';
 export interface SymbolInfo {
     ticker: string;
     /**
-     * The market's IANA time zone (`'America/New_York'`, `'Etc/UTC'`): the zone `session`
-     * and `session_extended` are written in, and the zone the "exchange" display time zone
-     * follows. Absent or empty ⇒ `'Etc/UTC'`.
+     * The market's IANA time zone (`'America/New_York'`, `'Etc/UTC'`): the zone `session`,
+     * `session_extended` and `session_all` are written in, and the zone the "exchange"
+     * display time zone follows. Absent or empty ⇒ `'Etc/UTC'`.
      */
     timezone?: string;
     /**
      * The regular trading hours, `HHMM-HHMM` in {@link timezone} (`'0930-1600'`; `2400` is
      * the end of the day). Any other non-empty value marks a market with sessions (the
-     * regular/extended toggle, the calendar-driven market status) but shades nothing.
+     * session toggle, the calendar-driven market status) but shades nothing.
      * `'24x7'`, empty or absent ⇒ a continuous market.
      */
     session?: string;
@@ -30,6 +30,14 @@ export interface SymbolInfo {
      * trading day runs from evening to evening. Absent ⇒ the whole civil day.
      */
     session_extended?: string;
+    /**
+     * The whole tape with every session, `HHMM-HHMM` in {@link timezone}, containing the
+     * `session_extended` window. It may wrap midnight (`'2100-2000'`): the trading day then
+     * starts the evening before. Declaring it offers the `all` session choice for the symbol.
+     * Absent ⇒ the market trades nothing beyond `session_extended`: `all` is not offered,
+     * and a chart asked for it shows the extended tape.
+     */
+    session_all?: string;
     /**
      * The timeframes the source serves for this symbol. Timeframe strings use the uppercase
      * canonical form: `'1D'` (or `'D'`), `'W'`, `'1M'` (or `'M'`), `'3M'`, `'12M'`, or bare
@@ -61,6 +69,13 @@ export interface SymbolInfo {
      * bars. State it here: the chart never guesses it from the symbol's type or its bars.
      */
     ohlc?: boolean;
+    /**
+     * One pip, for a symbol quoted in pips: the measure tools then count a move in pips
+     * instead of ticks. Absent on a symbol whose `type` is `'forex'` ⇒ derived from
+     * `mintick`: 0.0001, or 0.01 for a pair quoted to two or three decimals; a pair quoted to
+     * fewer decimals gets none and counts in ticks.
+     */
+    pipsize?: number;
     [key: string]: unknown;
 }
 
@@ -75,6 +90,8 @@ export interface SymbolFacts {
     ohlc?: boolean;
     /** `false`: the source has no volume for this symbol. */
     volume?: boolean;
+    /** One pip, for a symbol quoted in pips (see {@link SymbolInfo.pipsize}). */
+    pipsize?: number;
 }
 
 /**
@@ -95,9 +112,10 @@ export interface BarRange {
     /** Max bars. */
     limit?: number;
     /**
-     * Trading session to serve (`'regular'` | `'extended'`) — rides every request on
-     * markets that have sessions; absent = the provider's default. A provider without
-     * a session concept ignores it.
+     * Trading session to serve (`'regular'` | `'extended'` | `'all'`) — rides every request
+     * on markets that have sessions; absent = the provider's default. A provider without
+     * a session concept ignores it. `'all'` is only asked for a symbol whose
+     * {@link SymbolInfo.session_all} is declared.
      */
     session?: string;
 }

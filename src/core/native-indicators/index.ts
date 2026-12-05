@@ -1,5 +1,5 @@
 export type {
-    BarsChange,
+    NativeBarsChange,
     NativeIndicator,
     NativeIndicatorContext,
     NativeIndicatorDescriptor,

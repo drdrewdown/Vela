@@ -6,7 +6,7 @@ import type { DrawingPolyline } from '../../model/drawings';
 import { stableSeriesId } from '../../model/identity';
 import type { Unsubscribe } from '../../util/types';
 import { timeframeToMs } from '../../../data/timeframe';
-import type { BarsChange, NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor } from '../NativeIndicator';
+import type { NativeBarsChange, NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor } from '../NativeIndicator';
 import type { MessageLike } from '../../i18n/types';
 import { sourceText } from '../../i18n/text';
 import { localizeInput, messageOnly, type LocalizableInput } from '../localize';
@@ -234,7 +234,7 @@ class ClassicIndicator implements NativeIndicator {
         this.syncAndCompute();
     }
 
-    onBars(change?: BarsChange): void {
+    onBars(change?: NativeBarsChange): void {
         if (!this.ctx || this.suspended) return;
         if (change?.cause === 'tick' && this.spec.ignoresFormingBar) return;
         this.syncAndCompute();

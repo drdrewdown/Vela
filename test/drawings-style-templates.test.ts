@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { TypedEventBus } from '../src/core/events/EventBus';
 import type { VelaEventMap } from '../src/core/events/types';
 import { DrawingController } from '../src/core/drawings/DrawingController';
-import { builtinToolTemplates, captureToolDefaults, createDrawing, type DrawingIntent, type DrawingToolTemplate, type IDrawingsRendererPort } from '../src/core/drawings';
+import { captureToolDefaults, createDrawing, type DrawingIntent, type DrawingToolTemplate, type IDrawingsRendererPort } from '../src/core/drawings';
 import type { IChartRenderer } from '../src/core/ports/IChartRenderer';
 
 class FakePort implements IDrawingsRendererPort {
@@ -78,15 +78,16 @@ describe('saved styles for a drawing tool', () => {
         expect(ctrl.toolTemplates()).toEqual({});
     });
 
-    it('the saved styles round-trip to another chart, dropping unknown tools and malformed entries', () => {
+    it('the saved styles round-trip to another chart, dropping malformed entries and keeping a tool that is not registered', () => {
         const a = setup();
         a.ctrl.saveToolTemplate('trendline', 'Weekly', RED);
         const saved = JSON.parse(JSON.stringify(a.ctrl.toolTemplates()));
 
         const b = setup();
-        b.ctrl.setToolTemplates({ ...saved, notatool: [{ name: 'x', settings: RED }], box: [{ name: '' }, 'junk', { name: 'Ok', settings: BLUE }] });
-        expect(b.ctrl.toolTemplates()).toEqual({ trendline: [{ name: 'Weekly', settings: RED }], box: [{ name: 'Ok', settings: BLUE }] });
-        expect(b.announced.sort()).toEqual(['box', 'trendline']);
+        // `latertool` belongs to a plugin that is not loaded here: its styles stay for the day it is.
+        b.ctrl.setToolTemplates({ ...saved, latertool: [{ name: 'x', settings: RED }], box: [{ name: '' }, 'junk', { name: 'Ok', settings: BLUE }] });
+        expect(b.ctrl.toolTemplates()).toEqual({ trendline: [{ name: 'Weekly', settings: RED }], latertool: [{ name: 'x', settings: RED }], box: [{ name: 'Ok', settings: BLUE }] });
+        expect(b.announced.sort()).toEqual(['box', 'latertool', 'trendline']);
     });
 
     it('a saved fib style keeps its levels', () => {
@@ -95,15 +96,5 @@ describe('saved styles for a drawing tool', () => {
         const { ctrl } = setup();
         ctrl.saveToolTemplate('fibretracement', 'OTE only', captureToolDefaults(fib));
         expect(ctrl.toolTemplates().fibretracement?.[0]?.settings.props?.levels).toEqual([{ ratio: 0.705, color: '#123456', enabled: true }]);
-    });
-});
-
-describe('ready-made styles', () => {
-    it('line tools offer support, resistance and projection looks', () => {
-        for (const type of ['trendline', 'hline', 'ray']) expect(builtinToolTemplates(type).map((t) => t.name)).toEqual(['Support', 'Resistance', 'Projection']);
-    });
-
-    it('area tools offer demand and supply looks', () => {
-        for (const type of ['box', 'parallelchannel']) expect(builtinToolTemplates(type).map((t) => t.name)).toEqual(['Demand', 'Supply']);
     });
 });

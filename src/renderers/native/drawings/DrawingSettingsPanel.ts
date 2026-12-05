@@ -2,11 +2,12 @@ import type { VelaTheme } from '../../../core/options';
 import { msg } from '../../../core/i18n/message';
 import { textOf } from '../../../core/i18n/text';
 import type { MessageLike, Translator } from '../../../core/i18n/types';
-import type { Drawing, DrawingToolDefaults, DrawingToolTemplate, SerializedDrawing, SettingsField } from '../../../core/drawings';
+import type { Drawing, PriceUnit, SerializedDrawing, SettingsField } from '../../../core/drawings';
 import {
     DEFAULT_DRAWING_COLOR,
     FIB_PRESETS,
     FibLevels,
+    FibRatios,
     FibRetracement,
     FixedRangeVolumeProfile,
     MachFigure,
@@ -14,22 +15,25 @@ import {
     PositionTool,
     TEXT_SIZE_OPTIONS,
     TIMEFRAME_BANDS,
-    builtinToolTemplates,
     clonePlain,
     effectiveFillColor,
     getDrawingType,
     magnifierTimeframesBelow,
     matchFibPreset,
+    priceFromUnit,
+    priceInUnit,
+    priceUnits,
     timeframeBandOf,
 } from '../../../core/drawings';
 import { applyChromeTokens } from '../../shared/theme-tokens';
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { createButton } from '@luxalgo/vela-ui/button';
-import { Popover, closeOpenPopovers } from '@luxalgo/vela-ui/popover';
+import type { Popover } from '@luxalgo/vela-ui/popover';
 import { buildFieldControl, fieldGrid } from '@luxalgo/vela-ui/field';
 import { TextArea } from '@luxalgo/vela-ui/text-area';
 import { formatTimeStamp, valueDecimals } from '../chrome/ticks';
 import { buildPositionSection, buildProfileSection } from './DrawingSettingsSections';
+import { STYLE_MENU_TEXT, matchesTemplate, openStyleMenu, styleName, toolStyles } from './DrawingStyleMenu';
 import type { PopupAnchor, SettingsActions, SettingsPatch } from './DrawingSettingsPopup';
 import { withKitTranslator } from '@luxalgo/vela-ui/kit-text';
 import { css } from '@luxalgo/vela-ui/css';
@@ -99,11 +103,6 @@ const TEXT = {
     chartTimeframe: msg('drawing.settings.chartTimeframe', "The chart's timeframe"),
     hiddenOnEveryTimeframe: msg('drawing.settings.hiddenOnEveryTimeframe', 'Hidden on every timeframe.'),
     hiddenOnThisTimeframe: msg('drawing.settings.hiddenOnThisTimeframe', "Hidden on this chart's timeframe."),
-    styles: msg('drawing.settings.styles', 'Styles'),
-    presets: msg('drawing.settings.presets', 'Presets'),
-    saved: msg('drawing.settings.saved', 'Saved'),
-    resetToDefault: msg('drawing.settings.resetToDefault', 'Reset to default'),
-    saveAsStyle: msg('drawing.settings.saveAsStyle', 'Save as style…'),
     pointCount: msg('drawing.settings.pointCount', '{count, plural, one {# point} other {# points}}'),
     pointTime: msg('drawing.settings.pointTime', 'Time'),
     pointPrice: msg('drawing.settings.pointPrice', 'Price'),
@@ -111,11 +110,15 @@ const TEXT = {
     level: msg('drawing.settings.level', 'Level {n}'),
     levelColor: msg('drawing.settings.levelColor', 'Level {n} color'),
     styleTitle: msg('drawing.settings.styleTitle', 'Style: {name}'),
-    deleteStyle: msg('drawing.settings.deleteStyle', 'Delete {name}'),
-    styleName: msg('drawing.settings.styleName', 'Style name'),
-    save: msg('drawing.settings.save', 'Save'),
     normal: msg('drawing.settings.normal', 'Normal'),
+    unit: msg('drawing.settings.unit', '{field} unit'),
+    unitPrice: msg('drawing.settings.unitPrice', 'Price'),
+    unitPoints: msg('drawing.settings.unitPoints', 'Points'),
+    unitPercent: msg('drawing.settings.unitPercent', 'Percent'),
+    unitTicks: msg('drawing.settings.unitTicks', 'Ticks'),
 };
+
+const UNIT_LABELS: Record<PriceUnit, MessageLike> = { price: TEXT.unitPrice, points: TEXT.unitPoints, percent: TEXT.unitPercent, ticks: TEXT.unitTicks };
 
 
 /** What the panel needs from the chart beyond the drawing itself. */
@@ -131,7 +134,9 @@ export interface DrawingPanelEnv {
 }
 
 /** The tools whose label can slide along the line and sit under it. */
-const LINE_LABEL_TYPES = new Set(['trendline', 'ray', 'extendedline', 'infoline', 'trendangle']);
+const LINE_LABEL_TYPES = new Set(['trendline', 'ray', 'extendedline', 'infoline', 'trendangle', 'hline', 'hray']);
+/** Of those, the level lines, whose label positions read as left, middle and right. */
+const LEVEL_LINE_TYPES = new Set(['hline', 'hray']);
 /** Tools whose points are not worth listing: a free-hand stroke, a line with no price, or a
  *  position (its own section edits entry, stop and target). */
 const NO_POINTS = new Set(['freehand', 'highlighter', 'vline', 'position']);
@@ -139,8 +144,11 @@ const MAX_POINTS = 8;
 /** The least height (px) the panel takes beside the toolbar; with less it sits over it. */
 const MIN_ROOM = 200;
 /** Paths the rich sections own, kept out of the generic rows. */
-const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices']);
+const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices', 'showProgress']);
 const LEVEL_PATHS = new Set(['showRatios']);
+/** The built-in levelled tools, whose levels block carries options of its own. A levelled
+ *  tool registered from outside has only the grid: its fields all stay generic rows. */
+const builtinLevels = (d: Drawing): boolean => d instanceof FibRatios || d instanceof MachFigure;
 
 /** "Show on" shortcuts, as timeframe bands. */
 const INTRADAY = ['s', '1', '5', '15', '60', '240'];
@@ -151,11 +159,10 @@ type ShowMode = 'all' | 'intraday' | 'higher' | 'custom';
 const openFolds = new Map<string, Set<string>>();
 
 const STYLE_ID = 'vela-dsp-styles';
-const STYLE_REV = '1';
+const STYLE_REV = '3';
 
 const CHEVRON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 2.5 3.5 3.5-3.5 3.5"/></svg>';
 const CHEVRON_DOWN = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
-const CROSS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>';
 const EXTEND_ICONS: Record<string, string> = {
     none: '<svg viewBox="0 0 18 14" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 7h8"/><circle cx="5" cy="7" r="1.5" fill="currentColor"/><circle cx="13" cy="7" r="1.5" fill="currentColor"/></svg>',
     left: '<svg viewBox="0 0 18 14" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1 7h12"/><path d="m3.5 4.5-2.5 2.5 2.5 2.5"/><circle cx="13" cy="7" r="1.5" fill="currentColor"/></svg>',
@@ -189,6 +196,8 @@ function ensureStyles(): void {
 .vela-dsp-lab { flex: 0 0 96px; color: ${t.fg.muted}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vela-dsp-row > .vela-dsp-lab + * { min-width: 0; }
 .vela-dsp-spacer { flex: 1; }
+.vela-dsp-out { color: ${t.fg.bright}; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vela-dsp-unit { display: flex; align-items: center; gap: 8px; }
 .vela-dsp-fold-h { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; padding: 11px 16px; cursor: pointer; }
 .vela-dsp-fold-h:hover { background: ${t.hover}; }
 .vela-dsp-fold-h:focus-visible { outline: 2px solid ${t.selected.bg}; outline-offset: -2px; }
@@ -230,19 +239,6 @@ function ensureStyles(): void {
 .vela-dsp-style { all: unset; box-sizing: border-box; cursor: pointer; flex: none; height: 28px; max-width: 150px; padding: 0 6px 0 10px; border-radius: ${t.radius.md}; border: 1px solid ${t.border.strong}; display: inline-flex; align-items: center; gap: 4px; color: ${t.fg}; font-size: 12px; }
 .vela-dsp-style > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-dsp-style:hover, .vela-dsp-style[aria-expanded='true'] { background: ${t.hover}; color: ${t.fg.bright}; }
-.vela-dsp-menu { min-width: 220px; max-height: 320px; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
-.vela-dsp-mh { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: ${t.fg.muted}; }
-.vela-dsp-mi { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; height: 30px; border-radius: 5px; color: inherit; }
-.vela-dsp-mi:hover, .vela-dsp-mi:focus-visible { background: ${t.hover.strong}; }
-.vela-dsp-mi[data-current] { color: ${t.fg.bright}; font-weight: 600; }
-.vela-dsp-mi > .vela-dsp-mi-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vela-dsp-mi-dot { flex: none; width: 14px; height: 14px; border-radius: ${t.radius.sm}; border: 1px solid ${t.border.strong}; }
-.vela-dsp-mi-x { all: unset; cursor: pointer; flex: none; width: 24px; height: 24px; border-radius: ${t.radius.sm}; display: flex; align-items: center; justify-content: center; color: ${t.fg.muted}; }
-.vela-dsp-mi-x:hover { background: ${t.hover}; color: ${t.danger}; }
-.vela-dsp-msep { height: 1px; background: ${t.border}; margin: 4px 0; }
-.vela-dsp-mname { display: flex; gap: 6px; padding: 4px; }
-.vela-dsp-mname > input { flex: 1; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border-radius: ${t.radius.md}; border: 1px solid ${t.border.strong}; background: transparent; color: inherit; font: inherit; outline: none; }
-.vela-dsp-mname > input:focus { border-color: ${t.selected.bg}; }
 }`;
     if (!existing) document.head.appendChild(s);
 }
@@ -483,6 +479,7 @@ export class DrawingSettingsPanel {
         if (d instanceof FixedRangeVolumeProfile) out.push(this.richBlock(this.t(TEXT.profile), (grid) => buildProfileSection(grid, d, b.actions, this.theme, (m, v) => this.t(m, v))));
         const own = this.optionsBlock(b, fields, d);
         if (own) out.push(own);
+        out.push(...this.sectionBlocks(b, fields, d));
         if (!schema.textIsContent && fields.some((f) => f.path.startsWith('text.'))) out.push(this.textFold(b, has));
         const points = this.pointsFold(b);
         if (points) out.push(points);
@@ -532,17 +529,55 @@ export class DrawingSettingsPanel {
         return rows.length ? block(null, ...rows) : null;
     }
 
-    /** The tool's own options — every schema field the shared look and the rich sections
-     *  don't cover, each as the control its kind calls for. */
-    private optionsBlock(b: Build, fields: readonly SettingsField[], d: Drawing): HTMLElement | null {
+    /** The schema fields the shared look and the rich sections don't cover. */
+    private ownFields(fields: readonly SettingsField[], d: Drawing): SettingsField[] {
         const skip = (f: SettingsField): boolean =>
             f.path.startsWith('style.') ||
             f.path.startsWith('text.') ||
             f.path.startsWith('frvp.') ||
             (d instanceof PositionTool && POSITION_PATHS.has(f.path)) ||
-            (d.editableLevels() != null && LEVEL_PATHS.has(f.path));
+            (builtinLevels(d) && LEVEL_PATHS.has(f.path));
+        return fields.filter((f) => !skip(f));
+    }
+
+    /** The tool's own options — every field of its own that names no section, each as the
+     *  control its kind calls for. */
+    private optionsBlock(b: Build, fields: readonly SettingsField[], d: Drawing): HTMLElement | null {
+        const rows = this.fieldRows(b, this.ownFields(fields, d).filter((f) => !f.section));
+        // Level numbers and their labels have their own sizes (fib-family tools).
+        if (d instanceof FibRatios) {
+            const sizes = TEXT_SIZE_OPTIONS.map((o) => ({ value: o.value, html: this.t(o.label) }));
+            const fib = (): FibRatios => b.live() as FibRatios;
+            rows.push(row(this.t(TEXT.numbers), this.seg(b, this.t(TEXT.numbersSize), sizes, () => fib().numbersSize ?? 'small', (v) => b.edit({ numbersSize: v }), true)));
+            rows.push(row(this.t(TEXT.labels), this.seg(b, this.t(TEXT.labelsSize), sizes, () => fib().labelsSize ?? 'normal', (v) => b.edit({ labelsSize: v }), true)));
+        }
+        return rows.length ? block(null, ...rows) : null;
+    }
+
+    /** The fields that name a section: one titled block per section, in the order the
+     *  sections first appear. */
+    private sectionBlocks(b: Build, fields: readonly SettingsField[], d: Drawing): HTMLElement[] {
+        // Grouped by the section's own identity (a message's id, or the string as written),
+        // never by the text shown: two sections may read alike in some language.
+        const groups = new Map<string, { title: string; fields: SettingsField[] }>();
+        for (const f of this.ownFields(fields, d)) {
+            if (!f.section) continue;
+            const key = typeof f.section === 'string' ? f.section : f.section.id;
+            const group = groups.get(key) ?? { title: this.t(f.section), fields: [] };
+            group.fields.push(f);
+            groups.set(key, group);
+        }
+        const out: HTMLElement[] = [];
+        for (const { title, fields: list } of groups.values()) {
+            const rows = this.fieldRows(b, list);
+            if (rows.length) out.push(block(title, ...rows));
+        }
+        return out;
+    }
+
+    /** One row per field, a pair of fields sharing theirs. */
+    private fieldRows(b: Build, own: readonly SettingsField[]): HTMLElement[] {
         const rows: HTMLElement[] = [];
-        const own = fields.filter((f) => !skip(f));
         for (let i = 0; i < own.length; i += 1) {
             const f = own[i]!;
             const next = own[i + 1];
@@ -564,12 +599,7 @@ export class DrawingSettingsPanel {
             if (cond) b.watch(() => (r.hidden = !cond.in.includes(readPath(b.live(), cond.path))));
             rows.push(r);
         }
-        // Level numbers and their labels have their own sizes (fib-family tools).
-        const props = d.serialize().props ?? {};
-        const sizes = TEXT_SIZE_OPTIONS.map((o) => ({ value: o.value, html: this.t(o.label) }));
-        if ('numbersSize' in props) rows.push(row(this.t(TEXT.numbers), this.seg(b, this.t(TEXT.numbersSize), sizes, () => (b.live().serialize().props?.numbersSize as string) ?? 'small', (v) => b.edit({ numbersSize: v }), true)));
-        if ('labelsSize' in props) rows.push(row(this.t(TEXT.labels), this.seg(b, this.t(TEXT.labelsSize), sizes, () => (b.live().serialize().props?.labelsSize as string) ?? 'normal', (v) => b.edit({ labelsSize: v }), true)));
-        return rows.length ? block(null, ...rows) : null;
+        return rows;
     }
 
     /** The label of the one row a field shares with the next: a color and its line style, or
@@ -592,8 +622,19 @@ export class DrawingSettingsPanel {
             case 'boolean':
                 return this.switch(b, () => read() !== false && read() != null, (v) => b.edit({ [f.path]: v }));
             case 'number':
+                if (f.unit) return this.unitNumber(b, f, f.unit.base);
+                return this.number(b, this.t(f.label), () => Number(read() ?? 0), f.path, f);
             case 'opacity':
                 return this.number(b, this.t(f.label), () => Number(read() ?? 0), f.path, f);
+            case 'readout': {
+                const out = document.createElement('span');
+                out.className = 'vela-dsp-out';
+                b.watch(() => {
+                    const v = read();
+                    out.textContent = v == null || v === '' ? '–' : String(v);
+                });
+                return out;
+            }
             case 'select': {
                 // Only timeframes below the chart's own make sense for a lower-timeframe inset.
                 const choices = f.path === 'magnifier.timeframe' ? magnifierTimeframesBelow(this.env.chartBarMs()) : (f.options ?? []);
@@ -639,7 +680,9 @@ export class DrawingSettingsPanel {
             last = key();
             disposeWithin(grid);
             grid.replaceChildren();
-            const free = b.live() instanceof FibLevels; // horizontal levels may sit at or beyond either anchor
+            // Horizontal levels may sit at or beyond either anchor; what a ratio means on a
+            // tool registered from outside is its own, so any number is one.
+            const free = b.live() instanceof FibLevels || !builtinLevels(b.live());
             (b.live().editableLevels() ?? []).forEach((lv, i) => {
                 const cell = document.createElement('div');
                 cell.className = 'vela-dsp-lv-c';
@@ -759,13 +802,17 @@ export class DrawingSettingsPanel {
             if (has('text.value')) rows.push(this.textArea(b, this.t(TEXT.addALabel), 1));
             rows.push(row(this.t(TEXT.style), ...this.textStyling(b, has)));
             if (LINE_LABEL_TYPES.has(type) && has('text.value')) {
+                const level = LEVEL_LINE_TYPES.has(type);
+                // A ray's label starts at its anchor; a horizontal line's, until a position is
+                // picked, stays beside its handle (none of the three is pressed).
+                const defaultPlace = type === 'hline' ? undefined : type === 'hray' ? 'start' : 'middle';
                 const place = row(
                     this.t(TEXT.place),
                     this.seg(b, this.t(TEXT.positionAlongTheLine), [
-                        { value: 'start', html: this.t(TEXT.start) },
+                        { value: 'start', html: this.t(level ? TEXT.left : TEXT.start) },
                         { value: 'middle', html: this.t(TEXT.middle) },
-                        { value: 'end', html: this.t(TEXT.end) },
-                    ], () => b.live().text?.place ?? 'middle', (v) => b.edit({ 'text.place': v }), true),
+                        { value: 'end', html: this.t(level ? TEXT.right : TEXT.end) },
+                    ], () => b.live().text?.place ?? defaultPlace, (v) => b.edit({ 'text.place': v }), true),
                 );
                 const side = row(
                     this.t(TEXT.side),
@@ -959,7 +1006,7 @@ export class DrawingSettingsPanel {
 
     // ── the style menu ──
 
-    /** The header's style menu: the tool's ready-made and saved looks (hover to preview, click
+    /** The header's style menu: the looks saved for the tool (hover to preview, click
      *  to apply), saving the current look, and going back to the tool's defaults. */
     private styleMenuButton(b: Build): { el: HTMLElement; refresh(): void } {
         const btn = document.createElement('button');
@@ -972,11 +1019,11 @@ export class DrawingSettingsPanel {
         chev.style.display = 'flex';
         chev.innerHTML = CHEVRON_DOWN;
         btn.append(label, chev);
-        const all = (): DrawingToolTemplate[] => [...builtinToolTemplates(b.live().type), ...(b.actions.templates?.() ?? [])];
         const refresh = (): void => {
-            const match = all().filter((t) => matchesTemplate(b.live(), t.settings)).pop();
-            label.textContent = match ? this.templateName(match) : this.t(TEXT.style);
-            btn.title = match ? this.t(TEXT.styleTitle, { name: this.templateName(match) }) : this.t(TEXT.styles);
+            const match = toolStyles(b.actions).filter((t) => matchesTemplate(b.live(), t.settings)).pop();
+            const name = match ? styleName(match, (m, v) => this.t(m, v)) : null;
+            label.textContent = name ?? this.t(TEXT.style);
+            btn.title = name ? this.t(TEXT.styleTitle, { name }) : this.t(STYLE_MENU_TEXT.styles);
         };
         btn.addEventListener('pointerdown', (e) => e.stopPropagation());
         btn.addEventListener('click', (e) => {
@@ -985,150 +1032,27 @@ export class DrawingSettingsPanel {
                 this.menu.hide();
                 return;
             }
-            this.openStyleMenu(btn, b, all, refresh);
+            this.openStyleMenu(btn, b, refresh, e.detail === 0);
         });
         refresh();
         return { el: btn, refresh };
     }
 
-    private openStyleMenu(anchor: HTMLElement, b: Build, all: () => DrawingToolTemplate[], refresh: () => void): void {
-        closeOpenPopovers();
-        const t = this.theme;
-        const pop = new Popover({
-            trigger: anchor,
+    private openStyleMenu(anchor: HTMLElement, b: Build, refresh: () => void, focusFirst: boolean): void {
+        this.menu = openStyleMenu(anchor, {
             host: this.host,
-            theme: t,
-            position: 'absolute',
-            collisionBoundary: this.host,
-            boundaryInset: 4,
-            viewportInset: 0,
-            sideOffset: 6,
+            theme: this.theme,
+            t: (m, values) => this.t(m, values),
+            live: () => b.live(),
+            actions: b.actions,
             align: 'end',
-            zIndex: 6000,
+            focusFirst,
+            onApplied: () => b.rebuild(),
+            onSavedChange: refresh,
             onClose: () => {
-                b.actions.preview?.(null);
-                anchor.setAttribute('aria-expanded', 'false');
-                if (this.menu === pop) this.menu = null;
+                this.menu = null;
             },
         });
-        const el = pop.el;
-        el.classList.add('vela-dsp-menu');
-        el.setAttribute('role', 'menu');
-        el.style.cssText += `background:${t.background};border:1px solid var(--vela-border);border-radius:var(--vela-radius-lg);box-shadow:var(--vela-shadow);color:${t.textColor};font:13px ${t.fontFamily};pointer-events:auto;`;
-        applyChromeTokens(el, t);
-
-        const fill = (): void => {
-            el.replaceChildren();
-            const builtins = builtinToolTemplates(b.live().type);
-            const saved = b.actions.templates?.() ?? [];
-            const item = (tpl: DrawingToolTemplate, removable: boolean): HTMLElement => {
-                const row = document.createElement('button');
-                row.type = 'button';
-                row.className = 'vela-dsp-mi';
-                row.setAttribute('role', 'menuitem');
-                if (matchesTemplate(b.live(), tpl.settings)) row.dataset.current = '';
-                const dot = document.createElement('span');
-                dot.className = 'vela-dsp-mi-dot';
-                dot.style.background = templateColor(tpl.settings) ?? 'transparent';
-                const name = document.createElement('span');
-                name.className = 'vela-dsp-mi-t';
-                name.textContent = this.templateName(tpl);
-                row.append(dot, name);
-                if (removable) {
-                    const x = document.createElement('span');
-                    x.className = 'vela-dsp-mi-x';
-                    x.setAttribute('role', 'button');
-                    x.setAttribute('aria-label', this.t(TEXT.deleteStyle, { name: this.templateName(tpl) }));
-                    x.innerHTML = CROSS;
-                    x.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        b.actions.preview?.(null);
-                        b.actions.removeTemplate?.(tpl.name);
-                        fill();
-                        refresh();
-                    });
-                    row.appendChild(x);
-                }
-                row.addEventListener('pointerenter', () => b.actions.preview?.(tpl.settings));
-                row.addEventListener('pointerleave', () => b.actions.preview?.(null));
-                row.addEventListener('click', () => {
-                    b.actions.preview?.(null);
-                    b.actions.applyToolSettings?.(tpl.settings);
-                    pop.hide();
-                    b.rebuild();
-                });
-                return row;
-            };
-            if (builtins.length) {
-                el.appendChild(menuHeading(this.t(TEXT.presets)));
-                for (const tpl of builtins) el.appendChild(item(tpl, false));
-            }
-            if (saved.length) {
-                el.appendChild(menuHeading(this.t(TEXT.saved)));
-                for (const tpl of saved) el.appendChild(item(tpl, true));
-            }
-            if (builtins.length || saved.length) el.appendChild(separator());
-            if (b.actions.saveTemplate) el.appendChild(this.saveRow(b, fill, refresh));
-            const reset = document.createElement('button');
-            reset.type = 'button';
-            reset.className = 'vela-dsp-mi';
-            reset.setAttribute('role', 'menuitem');
-            reset.appendChild(menuText(this.t(TEXT.resetToDefault)));
-            reset.addEventListener('click', () => {
-                b.actions.resetSettings();
-                pop.hide();
-                b.rebuild();
-            });
-            el.appendChild(reset);
-        };
-        fill();
-        anchor.setAttribute('aria-expanded', 'true');
-        this.menu = pop;
-        pop.show();
-    }
-
-    /** A style's name as the menu shows it: a built-in reads translated, a saved one as typed. */
-    private templateName(tpl: DrawingToolTemplate): string {
-        return tpl.label ? this.t(tpl.label) : tpl.name;
-    }
-
-    /** "Save as style…": a menu row that turns into a name field. */
-    private saveRow(b: Build, refill: () => void, refresh: () => void): HTMLElement {
-        const wrap = document.createElement('div');
-        const start = document.createElement('button');
-        start.type = 'button';
-        start.className = 'vela-dsp-mi';
-        start.setAttribute('role', 'menuitem');
-        start.appendChild(menuText(this.t(TEXT.saveAsStyle)));
-        start.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const form = document.createElement('div');
-            form.className = 'vela-dsp-mname';
-            const input = document.createElement('input');
-            input.type = 'text';
-            input.placeholder = this.t(TEXT.styleName);
-            input.maxLength = 60;
-            input.setAttribute('aria-label', this.t(TEXT.styleName));
-            const save = button(this.t(TEXT.save), true, () => commit());
-            save.style.height = '28px';
-            const commit = (): void => {
-                const name = input.value.trim();
-                if (!name) return;
-                b.actions.saveTemplate?.(name);
-                refill();
-                refresh();
-            };
-            input.addEventListener('keydown', (ev) => {
-                ev.stopPropagation();
-                if (ev.key === 'Enter') commit();
-                if (ev.key === 'Escape') refill();
-            });
-            form.append(input, save);
-            wrap.replaceChildren(form);
-            input.focus();
-        });
-        wrap.appendChild(start);
-        return wrap;
     }
 
     // ── controls ──
@@ -1258,6 +1182,76 @@ export class DrawingSettingsPanel {
         });
         return ni.el;
     }
+
+    /** A price field with its unit switch: the input shows the price in the picked unit and
+     *  writes a price back. The unit belongs to the row, never to the drawing, and only the
+     *  units the reference price and the tick size allow are offered. */
+    private unitNumber(b: Build, f: SettingsField, basePath: string): HTMLElement {
+        const title = this.t(f.label);
+        const base = (): number | null => {
+            const v = readPath(b.live(), basePath);
+            return typeof v === 'number' ? v : null;
+        };
+        const tick = (): number | null => {
+            const decimals = this.env.priceDecimals();
+            return decimals == null ? null : 10 ** -decimals;
+        };
+        const units = (): PriceUnit[] => priceUnits(base(), tick());
+        let unit: PriceUnit = 'price';
+        // A price or a distance reads to the symbol's price increment when it is known, like
+        // a point's price; a percentage or a tick count to what fits the field.
+        const shown = (): number => {
+            const v = priceInUnit(Number(readPath(b.live(), f.path) ?? 0), base(), unit, tick());
+            const digits = unit === 'percent' ? 4 : unit === 'ticks' ? 2 : this.env.priceDecimals();
+            return digits == null ? v : Number(v.toFixed(Math.min(digits, 10)));
+        };
+        const wrap = document.createElement('div');
+        wrap.className = 'vela-dsp-unit';
+        // The steppers' step is fixed when the field is built, so a unit change builds another.
+        const field = (): ReturnType<typeof buildFieldControl> =>
+            buildFieldControl({
+                kind: 'number',
+                value: shown(),
+                step: unit === 'ticks' ? 1 : unit === 'percent' ? 0.01 : (f.step ?? tick() ?? undefined),
+                fill: false,
+                commit: 'blur',
+                title,
+                onChange: (v) => {
+                    const price = priceFromUnit(v, base(), unit, tick());
+                    b.edit({ [f.path]: Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, price)) });
+                },
+            });
+        let ni = field();
+        wrap.appendChild(ni.el);
+        let sel: ReturnType<typeof buildFieldControl> | null = null;
+        // A unit the reference price no longer allows (a percent of zero) reads as the price.
+        const pick = (next: PriceUnit): void => {
+            unit = units().includes(next) ? next : 'price';
+            if (unit !== next) sel?.setValue?.(unit);
+            const old = ni;
+            ni = field();
+            old.el.replaceWith(ni.el);
+            old.destroy();
+        };
+        const offered = units();
+        if (offered.length > 1) {
+            sel = buildFieldControl({
+                kind: 'select',
+                options: offered.map((u) => ({ value: u, label: this.t(UNIT_LABELS[u]) })),
+                value: unit,
+                fill: false,
+                theme: this.theme,
+                title: this.t(TEXT.unit, { field: title }),
+                onChange: (v) => pick(v as PriceUnit),
+            });
+            wrap.appendChild(sel.el);
+        }
+        b.watch(() => {
+            if (!units().includes(unit)) pick(unit);
+            if (document.activeElement !== ni.el.querySelector('input')) ni.setValue?.(shown());
+        });
+        return wrap;
+    }
 }
 
 // ── helpers ──
@@ -1293,37 +1287,19 @@ function chips(...items: HTMLElement[]): HTMLElement {
     return el;
 }
 
-function menuHeading(text: string): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'vela-dsp-mh';
-    el.textContent = text;
-    return el;
-}
 
-function separator(): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'vela-dsp-msep';
-    return el;
-}
 
 function button(label: string, primary: boolean, onClick: () => void): HTMLButtonElement {
     return createButton({ text: label, variant: primary ? 'default' : 'outline', size: 'sm', onClick }).el;
 }
 
-/** A menu row's text, in the row's text slot. */
-function menuText(text: string): HTMLElement {
-    const span = document.createElement('span');
-    span.className = 'vela-dsp-mi-t';
-    span.textContent = text;
-    return span;
-}
 
 function sizeLabel(size: string | undefined): MessageLike {
     return TEXT_SIZE_OPTIONS.find((o) => o.value === (size ?? 'normal'))?.label ?? TEXT.normal;
 }
 
 /** Read a dotted settings path off a drawing (the read side of `applySettings`). */
-function readPath(d: Drawing, path: string): unknown {
+export function readPath(d: Drawing, path: string): unknown {
     let cur: unknown = d;
     for (const k of path.split('.')) {
         if (cur == null || typeof cur !== 'object') return undefined;
@@ -1357,21 +1333,4 @@ function modeOf(showOn: readonly string[] | undefined): ShowMode {
     if (same(INTRADAY)) return 'intraday';
     if (same(HIGHER)) return 'higher';
     return 'custom';
-}
-
-/** Whether a drawing already wears a style: every setting the style names matches. */
-function matchesTemplate(d: Drawing, s: DrawingToolDefaults): boolean {
-    const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const style = d.style as unknown as Record<string, unknown>;
-    for (const [k, v] of Object.entries(s.style ?? {})) if (!same(style[k], v)) return false;
-    const text = (d.text ?? {}) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(s.text ?? {})) if (!same(text[k], v)) return false;
-    const props = d.serialize().props ?? {};
-    for (const [k, v] of Object.entries(s.props ?? {})) if (!same(props[k], v)) return false;
-    return Object.keys(s.style ?? {}).length + Object.keys(s.text ?? {}).length + Object.keys(s.props ?? {}).length > 0;
-}
-
-/** The color a style is best recognized by, for its menu swatch. */
-function templateColor(s: DrawingToolDefaults): string | undefined {
-    return s.style?.lineColor ?? s.style?.fillColor ?? s.text?.color;
 }

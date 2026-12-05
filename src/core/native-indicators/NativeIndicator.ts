@@ -69,7 +69,7 @@ export interface NativeIndicatorContext {
     /** Whether the chart streams live data. False during a bar replay — entering and
      *  leaving replay RESTARTS the indicator, so this never changes within one context. */
     readonly live: boolean;
-    /** The chart's trading session (`'regular'` | `'extended'`); undefined = regular /
+    /** The chart's trading session (`'regular'` | `'extended'` | `'all'`); undefined = regular /
      *  no session model. A session switch reloads the market and RESTARTS the
      *  indicator, so this never changes within one context's lifetime. */
     readonly session?: string;
@@ -106,7 +106,7 @@ export interface NativeIndicatorContext {
 }
 
 /** What changed when a native's bars changed (see {@link NativeIndicator.onBars}). */
-export interface BarsChange {
+export interface NativeBarsChange {
     /** `'tick'`: only the forming bar was refined. `'bar'`: a new bar opened, so the one before
      *  it is final. `'history'`: older history landed, or the candles were re-derived. */
     readonly cause: Extract<ScriptRunCause, 'history' | 'tick' | 'bar'>;
@@ -124,7 +124,7 @@ export interface NativeIndicator {
     /** The bars changed — a live tick, older history landing, or the candles re-derived
      *  by a price style — recompute + emit. `change` says which, for a native that can skip
      *  or shorten the work (an output that never reads the forming bar ignores a tick). */
-    onBars(change?: BarsChange): void;
+    onBars(change?: NativeBarsChange): void;
     /** The viewport changed (scroll/zoom) — for range-aware natives (see `reactsToViewport`). */
     onViewport(range: VisibleRange): void;
     /** Settings changed — recompute + emit. */

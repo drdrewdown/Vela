@@ -3,7 +3,7 @@ import { localizeInput } from '../localize';
 import { INDICATOR_CATEGORIES } from '../categories';
 import type { InputSchema, InputValue } from '../../model/inputs';
 import type { VolumeLayerData, VolumeMaData } from '../../model/volume-layers';
-import type { BarsChange, NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor } from '../NativeIndicator';
+import type { NativeBarsChange, NativeIndicator, NativeIndicatorContext, NativeIndicatorDescriptor } from '../NativeIndicator';
 import { registerNativeIndicator } from '../NativeIndicator';
 import { BEARISH, BULLISH, WARNING } from '../../palette';
 import { ema, sma, volumes } from '../classics/math';
@@ -105,7 +105,7 @@ class VolumeIndicator implements NativeIndicator {
         this.push();
     }
 
-    onBars(change?: BarsChange): void {
+    onBars(change?: NativeBarsChange): void {
         if (!this.ctx || this.inputs.showMa !== true) return;
         const bars = this.ctx.bars();
         const ma = this.ma;

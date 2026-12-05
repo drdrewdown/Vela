@@ -2,6 +2,151 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.1]
+
+### Added
+
+- **All Hours, a third trading session.** On a market that trades outside its extended hours, such as stocks with an overnight session, the chart can now show every session. Pass `session: 'all'` as a chart option or to `chart.setMarket`, pick **All hours** in the bottom bar's session dropdown, or choose it in the chart settings. The overnight hours are shaded in a color of their own, which you can change in the settings beside the pre-market and post-market colors, and the market status badge reads **Overnight**, with a moon icon, while the market is open outside its extended hours. The choice appears for a symbol whose data source declares `session_all` in its symbol info, the whole tape with every session (`'2100-2000'` for a trading day that starts at 21:00 the evening before). The source then receives `session: 'all'` with its bar, live and calendar requests. On any other symbol nothing changes: the third choice is not shown, and a chart set to `'all'` shows and requests the extended session. The regular and extended sessions work as before. In TypeScript, `MarketSession` now includes `'all'`: code that copies a chart's session into a type of its own that lists only `'regular'` and `'extended'` must add it.
+
+### Changed
+
+- **A clearer market status badge.** The badge now wears the same color as the chart's shading for each session: amber before the open, blue after the close and in extended hours, purple overnight. Pre-Market and Post-Market show a half sun with its rays over the horizon and an arrow up or down, which reads at the badge's small size, Market Closed shows a circle with a bar across it, and Market Holiday a calendar crossed out.
+- **The session switch in the bottom bar is now a dropdown.** On a market with trading sessions, the bar shows the current session's short name (RTH, ETH or ALL); clicking it opens a menu that lists the sessions the symbol has — regular trading hours, extended trading hours and, where the market has one, all hours — with the current one marked. It replaces the row of RTH and ETH buttons, picks the same sessions, and still hides on a market without sessions.
+
+## [0.11.0]
+
+### Added
+
+- **Heatmap cells can draw as ellipses.** A heatmap's `mark` now takes `'ellipses'`: each cell draws a soft-edged ellipse as wide as its cell and as tall as its value makes it, flat for a small value and round for a large one. Large values side by side fuse into a band, so a size that rests at a price for a while reads as one mark that thickens and thins with it, and the smallest values stay visible as a row of fine marks. Every column keeps its own ellipse however far you zoom out. Give the scale a ramp whose low end is transparent and small values fade out instead of ending at a hard edge. Ellipses take labels, contour lines, two ramps split at a price and the pointer readout like the other marks, and draw the same on the GPU and on the canvas painter.
+
+## [0.10.21]
+
+### Added
+
+- **Apply and save a drawing's styles from its toolbar.** A selected drawing's toolbar now starts with a **Styles** button. It lists the styles you saved for that tool by name, so one click restyles the drawing, and hovering a style shows it on the drawing first. From the same menu you can save the drawing's current look under a name, delete a saved style, or reset the drawing to the tool's defaults, without opening its settings. The toolbar stays where you dragged it. The menu works from the keyboard too: the arrow keys move through it, Delete removes the focused style, and Escape closes it. With several drawings selected the button is hidden.
+- **Long and Short Position boxes follow the trade.** Once a candle reaches a position's entry, the box shows the trade as open: the stretch price has covered since the fill is shaded darker, from the fill candle to the newest one and from the entry to the current price, in the color of the zone price sits in, with a dashed line from the fill to the current price. The header adds `Open +x%` (or `−x%`). When a candle reaches the target or the stop, the shading and the line stop at that candle, a dot marks the exit, and the header reads `Target hit +x%` or `Stopped −x%`. Only candles inside the box count. A candle that reaches both the target and the stop counts as stopped, since the order within a candle is unknown, and the fill candle counts as reaching the target only when it closes at or past it. It works on live data and in bar replay. **Show trade progress** in the position's settings turns it off.
+- **Heatmaps.** An app or a plugin can now paint a heatmap on a chart: a grid of values over time and price, shown as colored cells behind or in front of the candles. Resting orders in a book, estimated liquidation levels and exposure by strike are all one description away. `defineHeatmap` from `@luxalgo/vela/plugin` registers a heatmap type: you say where its data comes from and how values become colors, then add it with `chart.addNativeIndicator(type)`. It gets a legend row, a settings dialog, a place in the object tree and in saved layouts, like any indicator, and it can sit on the price pane or in a pane of its own. Columns are keyed by time and need not match the chart's bars: several per bar, one per bar or one per several all land where they belong. Rows are price steps of equal height, or any heights for values at irregular prices, and a column can be given as one value per row or as price and size pairs. The color scale takes a built-in or custom ramp, explicit or automatic bounds, a square-root, logarithmic or power curve, flat color classes, a neutral middle for signed values, and two ramps split at a price or at the latest price. Cells draw as tiles, as bands blended between rows, as a surface blended in both directions, as dashes that thicken with the value, or as dots that grow with it. Contour lines can mark where the values cross the levels you choose, and a heatmap can draw lines of its own over its cells, such as the price of each column's largest value. A heatmap can also print each cell's value where it fits, show the newest column as bars against the right edge, show a color bar, and show a readout or a magnified card of the cells under the pointer. It stays fast on long histories: zoomed out, cells that share a pixel are combined so that thin walls stay visible, and a live update re-reads one column. Cells are colored on the GPU where the device has one, and by a canvas painter where it does not.
+
+- **A renderer layer can sit over every other layer.** `registerRendererLayer` takes `placement: 'top'` for a layer that must stay readable whatever is stacked under it, such as a readout or a legend. It sits over the layers of indicators the user brought to the front, which an `'above-data'` layer does not.
+
+### Changed
+
+- **The styles menu lists only the styles you saved.** The ready-made Support, Resistance and Projection looks for lines, and Demand and Supply for zones, are gone, and a style no longer shows a color chip beside its name. Drawings already styled with one keep their look.
+- **A layer placed below the data starts its indicator behind the candles.** A native indicator that paints through a renderer layer used to start in front of the candles whatever the layer's `placement`. One whose layer declares `placement: 'below-data'` now starts behind them, where the layer says it belongs. The user can still restack it from the object tree, and a saved order is kept.
+
+### Fixed
+
+- **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.
+
+## [0.10.20]
+
+### Added
+
+- **Place a horizontal line's or ray's label left, in the middle or on the right, above or below the line.** The **Label** section of a Horizontal Line's and a Horizontal Ray's settings now has the **Position** (Left, Middle, Right) and **Side** (Above, Below) choices the trend line already had. A line's label sits at the left edge, the middle or the right edge of the chart; a ray's runs from its anchor to the right edge. A ray's label used to start right on its anchor, under the line; it now starts just past the anchor, above the line, like a horizontal line's. A horizontal line's existing label stays beside its handle until you pick a position. Either label stays whole on the chart: one that would run past the chart's side slides back in (a line's label follows its handle only as far as the edge), one that would be cut off at the top or bottom of its pane moves to the other side of the line, and a ray that starts past the chart's right edge shows no label until it comes into view.
+- **The bar-close countdown and the clock can follow your server's time.** On a computer whose clock runs off, the countdown on the price axis and the clock in the bottom bar used to follow it: a clock 22 seconds fast ended every countdown 22 seconds before the candle closed, hid it until the next candle arrived, and read 22 seconds ahead. Pass a function that asks your server for its time to `clockCorrection.setServerTimeSource`, and both read the server's time instead. Vela asks once, allows for the request's round trip, and asks again every 30 minutes and after the computer's clock changes or the machine wakes. When the server can't answer, Vela keeps its last answer and tries again after 5 seconds, then less and less often, up to once a minute. A host that already receives the server's time can pass it to `clockCorrection.observeServerTime`. Plugins read the same clock: `clockCorrection` is also exported from `@luxalgo/vela/plugin`. Without a server time, a clock that runs slow is still corrected from live candles, as before.
+- **Custom drawing tools.** An app or a plugin can now add its own tools to the drawing
+  toolbar, without forking Vela. `defineDrawing` from `@luxalgo/vela/plugin` registers a tool
+  from one description: you say what the tool paints as a list of shapes (lines, paths,
+  rectangles, ellipses, curves, bands, histogram rows, text, markers, images, tags on the
+  price or time axis, or another drawing used as a part), and the chart does the rest. The
+  tool is placed, selected, reshaped, undone, copied and saved like a built-in one. A tool
+  can compute from the chart's bars without slowing a pan or a zoom, and can hand that work
+  to a worker. It reads the chart's time zone, so it can work in sessions, days and weeks.
+  It can guide each click of its placement, add handles beyond its points, and
+  ask the price scale to keep it in view. Its settings are its own: read-only result rows,
+  prices you can type as points, percent or ticks, titled sections, controls on the
+  quick-settings bar, and a level editor. The tool joins a built-in toolbar group or a
+  group of your own (`registerDrawingGroup`), and its type key works wherever a built-in
+  key does: `setTool`, `add`, the `drawings` option, favorites and saved styles. A tool
+  registered, replaced or removed while charts are open reaches them at once, and the new
+  `drawing:types` event tells a toolbar of your own to refresh. A tool that goes wrong does
+  not take the chart with it: a function of the tool that throws, or a shape the chart cannot
+  draw, is skipped and reported once in the console. An image a tool paints from another
+  origin must be served with CORS headers. For a tool that extends a
+  family Vela already draws, such as a new Fibonacci tool or harmonic pattern, the base
+  classes are exported too.
+- **Drawing values, readouts, hover and click.** `chart.drawings.valueAt(id, time)` returns
+  a drawing's price at a time: the level an alert on a trend line compares the price with.
+  The trend line, ray, extended line, horizontal line and horizontal ray report it, read as
+  the line is painted on a logarithmic scale, and a custom tool reports whatever it
+  defines. `chart.drawings.readout(id)` returns the values a tool reports, and the data
+  window lists them, one group per drawing. `chart.drawings.at(x, y)` and `hovered()` tell
+  which drawing is under a point or under the pointer, and which named part of it. Two new
+  events follow the pointer: `drawing:hover` and `drawing:click`.
+- **More for the magnet to snap to.** `chart.drawings.addSnapSource()` gives the magnet
+  targets from your app: a point, a price level or a time, such as an indicator's value or
+  a round price. A custom drawing tool can offer its own points and levels the same way, so
+  the next drawing snaps to them. A target takes the point only from close by, in weak and
+  strong mode alike, and nothing snaps while the magnet is off.
+- **Menu rows for a drawing.** A drawing action (`registerDrawingAction`) can now list
+  `'menu'` among its `surfaces`. It then shows as a row in the overflow menu of the
+  drawing's toolbar, and at the top of the chart's right-click menu while the pointer is
+  over a drawing, with no need to select the drawing first.
+- **Commands in a drawing toolbar group.** A widget action (`registerWidgetAction`) with
+  `target: 'drawings'` and a `group` adds a row at the end of that group's menu, after its
+  tools: a command such as "Create a tool" that runs your code instead of arming a tool. It
+  works for the built-in groups and for your own, and the mobile drawings list shows the
+  same row. A group of your own can also be on the toolbar before it has any tool: register
+  it with `showEmpty` and an `icon`, and its button opens the menu until the first tool
+  arrives.
+
+### Changed
+
+- **Timeframe shortcuts follow what the active symbol can serve.** The timeframe menu already dimmed the choices a symbol's source can't serve. The favorite chips in the top bar now leave those choices out as well and keep them saved, so they come back on a symbol that serves them. Typing a timeframe the symbol can't serve keeps the quick-entry dialog open with a note, so you can pick another one. That check covers timeframes outside the configured presets too.
+- **Drawings of a tool the page does not have are kept.** A saved document can hold a
+  drawing whose tool is not registered on the page that loads it: the plugin that defines
+  it loads later, or is not installed there. Such a drawing used to be dropped on load, and
+  was missing from the document the next time it was saved. It now stays on the chart as a
+  dashed outline of its points that you can select, move and delete, saves back exactly as
+  it was, and becomes the real drawing as soon as its tool is registered. A tool's
+  remembered settings and saved styles are kept the same way, and a favorite waits for its
+  tool. _(Breaking: `fromJSON`, `setToolDefaults` and `setToolTemplates` no longer drop
+  the entries of an unknown type, so `all()`, `toJSON()`, `toolDefaults()` and
+  `toolTemplates()` can return types the page did not register. Filter them yourself if
+  you relied on the drop.)_
+- **Drawing type keys are open.** `DrawingTypeKey` now accepts any string beside the
+  built-in keys, which keep their completions in an editor. _(Breaking: TypeScript code
+  that switches over `DrawingTypeKey` and expects to have covered every key no longer
+  compiles as exhaustive. Use `BuiltinDrawingType`, exported from `@luxalgo/vela/plugin`,
+  for the list of built-in keys.)_
+- **A drawing type you registered now shows in the toolbar.** A type registered with
+  `registerDrawingType` used to appear in the default toolbar only when its `group` was
+  `'lines'`, `'channels'` or `'pitchforks'`. Every registered type now joins the toolbar, in
+  the built-in group it names or in a group of its own. _(Breaking: a type you registered to
+  arm from your own interface appears in the toolbar too. Register it with `toolbar: false`
+  to keep it out.)_
+
+### Fixed
+
+- **A chart whose first history load failed gets its history once the source answers again.** When a data provider's `getBars` threw an ordinary error on the chart's first load, such as a brief server error or a network drop, the chart read it as a market with no history and stayed that way: the live poll added its newest bars to the empty series, so the chart showed one or two candles and grew from there until you switched the symbol or the timeframe. A live bar arriving on a chart whose load came back empty now asks for the history again, and the full history replaces the streamed candles as soon as the source serves it. Indicators re-run over it, and the chart reports it as a load: `load:start`, `load:end`, then `history:complete`. While the history keeps coming back empty, the live bars still show and the request is repeated at growing intervals for about five minutes; a source that streams bars and serves no history is then left alone.
+- **Gann Box and Gann Square numbers follow the ratio you set.** Their levels used to carry the ratio they were created with as a fixed label, and the settings grid edits only the ratio. A level changed from 0.382 to 0.4 kept painting "0.382", and the drawing saved that old number. The painted number now follows the level's own ratio, and a drawing saved with one of those old numbers shows the right one when it loads. A label you typed yourself is kept as it is.
+- **Time ticks stay readable across compressed trading breaks.** The time axis and
+  grid skip clock ticks inside a break. On intraday charts, repeated dates in the
+  same break share one marker, with calendar landmarks and the reopening bar's date
+  given priority. Candle spacing is preserved.
+- **Moving an indicator to another pane no longer leaves an empty legend behind.** When an
+  indicator that lives in its own pane is moved to a different pane, the pane's now-empty
+  legend is removed instead of lingering, so repeated moves no longer accumulate stale
+  legends.
+- **Charts on the same market share one live price feed.** Several charts in a workspace
+  showing the same symbol and timeframe each opened their own live connection, so they
+  used more connections than needed and could briefly show different latest prices. They
+  now share one feed and always show the same price.
+- **A chart no longer reports the start of its history too early.** When a data source
+  that streams its answer returned slightly fewer candles than the chart asked for, Vela
+  reported that the market's history began there, even when older candles existed. It
+  now asks for the older candles, as a deep load does, and reports the start of history
+  only when there are none.
+- **Live candles end on their final values.** Some data sources confirm a candle's final values a few seconds after the next candle has opened. The chart used to ignore them, so a candle kept the values it had when the next one opened: a close a little off, or a high or low reached in its last seconds missing, until the page was reloaded. The chart now replaces the candle with its final values, so a live chart shows what a reload shows. Scripts read the corrected candle on their next update, and `bar` still reports only the newest candle.
+- **Live updates no longer stop for good when one poll hangs.** On a data source without `subscribe`, the chart polls `getBars` for the latest bars every few seconds, and the next poll waited for the previous one to settle. A request that never settled, such as one on a half-open connection, stopped the chart's live updates until you changed the symbol or the timeframe. A poll that takes longer than 10 seconds is now given up and the next one runs as usual; if the slow request answers later, its bars are dropped.
+- **A drawing with a point that is not a finite number is skipped on restore.** `chart.drawings.fromJSON()` already dropped malformed drawings; it now also drops one whose point has a `NaN` or infinite time or price. Such a drawing could never be drawn, yet it stayed in the object tree and the undo history, and `toJSON()` handed it back to be saved again. The other drawings in the document load as before.
+- **Anchored VWAP panning.** Drag inside the shaded band to pan the chart and keep the anchor in
+  place. Use the VWAP line, a visible band stroke, or the anchor handle to move the drawing.
+- **An indicator removed while its script is still being prepared leaves nothing behind.** When an indicator came off the chart before its engine finished preparing the script, the chart still put up its legend row, with loading dots that never cleared, and its pane. Nothing ran the script and nothing took the row off again. A host that applies a saved state while the chart is still loading takes its scripts off and puts them back, so every slow script showed twice: the stuck row and the copy that loads. Scripts whose preparation is a network round trip, such as a server-side engine's, were the ones affected. A preparation that fails after its indicator was removed no longer reports an `indicator:error` either.
+- **The measure ruler and the Date & Price Range drawing read moves at the symbol's own precision, in pips or ticks.** The price change used to be rounded to two decimals on every market, so a move on a currency pair or a low-priced coin read `-0.00`. The label now leads with the move and its percent, then a quieter line with the pips (on a currency pair) or the ticks (elsewhere), the bars and the time: `−0.00219 · −0.20%` over `−21.9 pips · 5 bars · 5h`. Large numbers are grouped, a rise on a series below zero reads as a positive percent, the ruler's label stays inside the chart at its edges, and Arabic and Hebrew labels read right to left with every number intact. A data source sets the pip size with `SymbolInfo.pipsize`; on a symbol whose `type` is `'forex'` it defaults to 0.0001, or 0.01 for a pair quoted to two or three decimals. _(Breaking for hosts that reword this label through `messages`: its text now comes from `drawing.measure.headline`, `drawing.measure.pips`, `drawing.measure.ticks` and `drawing.measure.bars`, which replace the `drawing.ruler.*` and `drawing.measure.priceChange` / `barsAndDuration` messages.)_
+- **Indicators and live updates follow the candles when a data provider answers out of order.** A provider that returned its bars newest first, or repeated a bar at a page boundary, drew correct candles, but indicators ran over the bars in the order received, live updates to the newest bar could be dropped, and the cached history could keep the forming bar as closed while losing an older one. The chart now puts every answer in time order and keeps the later of two bars that open at the same time, as the candles always did. Tick charts keep separate bars that open in the same millisecond.
+- **Object tree groups are saved with the chart.** Groups you make in the object tree used to live only as long as the page: a reload, a switch between saved workspaces or `applyState` brought the drawings back ungrouped. The groups now travel in the drawings document (`drawings.toJSON().groups`), so they're saved and restored wherever the drawings are, including a workspace's saved state. `chart.drawings.groups()` and `setGroups()` read and replace them, and the new `drawing:groups` event says when they change. Undo and redo leave the groups as they are.
+
 ## [0.10.19]
 
 ### Fixed

@@ -19,12 +19,26 @@ import { BinanceProvider } from '../src/data/providers/binance';
 import { addSampleMarks } from './marks';
 import { DemoEngine, DEMO_SCRIPTS } from './demo-engine';
 import { playgroundStorage } from './persistence';
+import { SyntheticSessionProvider } from './session-provider';
+import { registerPlaygroundDrawings } from './custom-drawings';
+import { defineDrawing } from '../src/plugin';
+
+// Custom drawing tools written against the plugin entry: they join the drawing toolbar as
+// its last group ("Custom tools"). See custom-drawings.ts.
+registerPlaygroundDrawings();
+// Try one from the console: `defineDrawing({ type: 'my.tool', label: 'Mine', shapes: (c) =>
+// [{ kind: 'path', points: c.points }] })` — the toolbar lists it at once.
+(window as unknown as { defineDrawing: typeof defineDrawing }).defineDrawing = defineDrawing;
 
 // The playground's CUSTOM persistence (shared with the workspace page): with `persist`
 // on, the shell saves and restores EVERYTHING through this adapter — prefs, renderer
 // config, and user drawings. The key is pinned so this page never collides with the
 // multi-chart page's own document ('vela-workspace') in the same adapter namespace.
 const storage = playgroundStorage();
+
+// The synthetic session market's provider; `sessionProvider.requests` lists what it was asked.
+const sessionProvider = new SyntheticSessionProvider();
+(window as unknown as { sessionProvider: SyntheticSessionProvider }).sessionProvider = sessionProvider;
 
 const ws = new VelaWorkspace('#chart', {
     layout: false, // SINGLE-CHART mode: one cell, no layout picker, no sync switches
@@ -36,7 +50,10 @@ const ws = new VelaWorkspace('#chart', {
     autofocus: true, // the chart IS the page — shortcuts work from the first keystroke
     persist: 'vela-widget', // → 'vela-play:vela-widget' in devtools (the page's historical key)
     storage,
-    providers: { binance: () => new BinanceProvider() },
+    // `synthetic:ALLHOURS` and `synthetic:DAYHOURS` are made-up markets with trading sessions
+    // (see session-provider.ts): the bottom bar's session dropdown, the session shading
+    // and the market badge.
+    providers: { binance: () => new BinanceProvider(), synthetic: () => sessionProvider },
     engines: { demo: () => new DemoEngine() }, // swap for `pine: () => new PineWorkerEngine()` (see the header)
     defaultLanguage: 'demo', // scripts added without a `language` run on the engine above
     // No script manifest: the indicators dialog lists the built-in catalog only. Scripts

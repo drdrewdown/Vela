@@ -30,7 +30,7 @@ import { textOf } from '../../core/i18n/text';
 import type { MessageLike } from '../../core/i18n/types';
 import { ENGLISH_FORMAT } from '../../core/format/formatters';
 import type { FormatSurface } from '../../core/format/types';
-import { isSameBar, isNewerBar, type OHLCV } from '../../core/model/ohlcv';
+import { closedBarIndex, isSameBar, isNewerBar, type OHLCV } from '../../core/model/ohlcv';
 import type { Millis } from '../../core/model/time';
 import type { VolumeLayerData, VpvrLayerData } from '../../core/model/volume-layers';
 import type { Pane } from '../../core/model/scene';
@@ -874,10 +874,11 @@ export class NativeRenderer implements IChartRenderer {
     /** Port surface: the active symbol's style-deciding facts. A chosen style they rule out
      *  draws as its fallback, and an open settings dialog re-greys its style list. */
     setSymbolFacts(facts: SymbolFacts | null): void {
+        const pipChanged = this.symbolFacts?.pipsize !== facts?.pipsize; // measure labels count in pips
         this.symbolFacts = facts ? { ...facts } : null;
         const before = this.scene.priceStyle;
         this.showPriceStyle();
-        if (this.scene.priceStyle !== before) this.scheduler?.invalidate(InvalidateLevel.Full);
+        if (this.scene.priceStyle !== before || pipChanged) this.scheduler?.invalidate(InvalidateLevel.Full);
         if (this.settingsDialog?.isOpen()) this.settingsDialog.refresh(this.getConfig());
     }
 
@@ -1016,7 +1017,7 @@ export class NativeRenderer implements IChartRenderer {
                 return { upColor: s.columns.upColor ?? wash.upColor, downColor: s.columns.downColor ?? wash.downColor };
             })(),
             series: { style: this.chosenStyle, baseline: this.scene.baselineValue, spacing: this.coords.spacingScale },
-            sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor },
+            sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor, overnightColor: s.sessions.overnightColor },
         };
     }
 
@@ -1177,7 +1178,7 @@ export class NativeRenderer implements IChartRenderer {
         };
         s.columns = { upColor: next.columns.upColor, downColor: next.columns.downColor };
         // session shading
-        s.sessions = { premarketColor: next.sessions.premarketColor, postmarketColor: next.sessions.postmarketColor, extendedColor: next.sessions.extendedColor };
+        s.sessions = { premarketColor: next.sessions.premarketColor, postmarketColor: next.sessions.postmarketColor, extendedColor: next.sessions.extendedColor, overnightColor: next.sessions.overnightColor };
         // series
         this.setPriceStyle(next.series.style);
         // Re-read the active style's candle override: setPriceStyle no-ops when the style
@@ -2281,6 +2282,7 @@ export class NativeRenderer implements IChartRenderer {
         // new scale) until the next tick re-seeds. The bars given here carry real values —
         // drop the ease; the next tick snaps fresh (liveEaseTime no longer matches).
         this.liveEaseTime = 0;
+        this.barsGeneration += 1;
         const prevBars = this.bars;
         const prevHeadTime = prevBars[0]?.time;
         this.scene.variableDuration = opts?.variableDuration === true;
@@ -2371,7 +2373,11 @@ export class NativeRenderer implements IChartRenderer {
             // slow — learned before this frame paints, so the countdown never reads `01:04`.
             if (!this.scene.variableDuration) clockCorrection.observeCandle(bar.time, this.coords.barInterval);
         } else {
-            return;
+            // A closed candle's late final values: same open time, so the time axis and the
+            // forming bar's glide stay as they are.
+            const i = this.scene.variableDuration ? -1 : closedBarIndex(this.bars, bar);
+            if (i < 0) return;
+            this.bars[i] = bar;
         }
         this.scene.bars = this.bars;
         this.scheduler.invalidate(InvalidateLevel.Full);
@@ -2570,7 +2576,9 @@ export class NativeRenderer implements IChartRenderer {
         // Default z = mount order (later ⇒ in front) — except a native that paints through
         // an SDK layer: its canvas stacks ABOVE the data canvas by default, so its key must
         // say so or the recorded order (object tree, seriesOrder reads) starts out a lie.
-        if (model.native && this.extLayers.some((l) => l.def.id === model.native!.type)) this.scene.assignIndicatorZTop(model.id);
+        // A layer declared 'below-data' starts behind the candles like any other mount.
+        const ownedLayer = model.native ? this.extLayers.find((l) => l.def.id === model.native!.type) : undefined;
+        if (ownedLayer && ownedLayer.def.placement !== 'below-data') this.scene.assignIndicatorZTop(model.id);
         else this.scene.assignIndicatorZ(model.id);
         this.ensureInstanceLayer(model);
         // The legend chip, the settings dialog and the object tree's rows all show the compact
@@ -3679,7 +3687,9 @@ export class NativeRenderer implements IChartRenderer {
         const bar = this.bars[idx];
         const pricePane = this.dataWindowPricePane();
         const parts = bar ? formatStampParts(bar.time, displayZone(this.scene.timezone, this.coords.barInterval)) : { date: '', time: '' };
-        return { date: parts.date, time: parts.time, ohlc: this.dataWindowOHLC(bar, pricePane), groups: this.dataWindowGroups(idx, pricePane) };
+        // The drawings that report values follow the indicators, one group each.
+        const groups = [...this.dataWindowGroups(idx, pricePane), ...(this.userDrawings?.readoutGroups() ?? [])];
+        return { date: parts.date, time: parts.time, ohlc: this.dataWindowOHLC(bar, pricePane), groups };
     }
 
     private dataWindowPricePane(): PaneNode | null {
@@ -3993,7 +4003,30 @@ export class NativeRenderer implements IChartRenderer {
                 ? (tf, from, to) => this.userDrawings!.seriesGateway!.seriesInRange(tf, from, to)
                 : undefined,
             (paneId) => paneId === PRICE_PANE_ID && this.scene.priceMintick ? tickDecimals(this.scene.priceMintick) || 2 : undefined,
+            (paneId) =>
+                paneId === PRICE_PANE_ID && this.scene.priceMintick
+                    ? { tick: this.scene.priceMintick, pip: this.symbolFacts?.pipsize }
+                    : undefined,
+            { barsKey: this.barsKey(), barMs: this.coords.barInterval, timeZone: this.scene.timezone },
         );
+    }
+
+    /** How many times the whole series was set (`setBars`): another series on the same time
+     *  grid (a symbol switch) is then told apart from a tick of the same one. */
+    private barsGeneration = 0;
+
+    /**
+     * A fingerprint of the bars drawings compute from: it changes when they do, and tells
+     * a moved newest bar from added bars from another series (see `Projector.barsKey`).
+     * It reads the bars as they are painted, so while the forming bar glides toward a tick
+     * a drawing computes along with it and ends on the true values, like the candle does.
+     */
+    private barsKey(): string {
+        const n = this.bars.length;
+        const first = this.bars[0];
+        const last = this.bars[n - 1];
+        if (!first || !last) return `0|0|0|${this.barsGeneration}|`;
+        return `${n}|${first.time}|${last.time}|${this.barsGeneration}|${last.open},${last.high},${last.low},${last.close},${last.volume ?? ''}`;
     }
 
     /** OHLC bars whose open-time falls within `[from, to]` (inclusive) — the data a regression
@@ -4126,6 +4159,7 @@ export class NativeRenderer implements IChartRenderer {
         if (i1 < i0) return;
         // Series points past the last bar paint in the right whitespace, so they scale there too.
         const s1 = Math.max(i1, Math.ceil(vr.to));
+        const visibleTime = this.coords.visibleTimeRange();
         // Percent mode: the reference is the first visible bar's close (the common idiom).
         this.scene.percentBaseline = this.bars[i0]?.close ?? 0;
         this.scene.modelPercentBaselines.clear();
@@ -4157,9 +4191,12 @@ export class NativeRenderer implements IChartRenderer {
                 pane.initialized = true;
                 continue;
             }
-            // User drawings do not expand the scale (placing one in the empty margin
-            // must not yank the window to follow the cursor). Pine drawings still fold in.
+            // User drawings do not expand the scale (placing one in the empty margin must not
+            // yank the window to follow the cursor) unless their type asks for it. Pine
+            // drawings fold in.
             let dr = this.chrome.paneDrawingsRange(masterModels, this.scene, pane === pricePane, vr, this.drawingWindow(vr));
+            const ur = this.userDrawings?.autoscaleRangeForPane(pane.id, visibleTime.from, visibleTime.to) ?? null;
+            if (ur) dr = dr ? { min: Math.min(dr.min, ur.min), max: Math.max(dr.max, ur.max) } : ur;
             // force_overlay series render on the price pane whatever pane their indicator
             // owns — fold their visible range in here (their own pane excludes them).
             if (pane === pricePane) {
@@ -4443,7 +4480,7 @@ export class NativeRenderer implements IChartRenderer {
                 const owner = this.layerOwner(l);
                 return {
                     id: l.channel,
-                    placement: l.def.placement === 'below-data' ? 'below-data' as const : 'above-data' as const,
+                    placement: l.def.placement ?? 'above-data',
                     ownerZ: owner ? this.scene.zOf(owner.id) : null,
                 };
             }),
@@ -5005,10 +5042,10 @@ function sanitizeHighlights(value: unknown): HighlightArea[] {
 }
 
 /** Coerce arbitrary input into clean session bands (pre/post or the single extended
- *  phase), or null (no session structure). */
+ *  phase, plus the optional overnight phase), or null (no session structure). */
 function sanitizeSessionZones(value: unknown): SessionZones | null {
     if (value == null || typeof value !== 'object') return null;
-    const v = value as { pre?: unknown; post?: unknown; extended?: unknown };
+    const v = value as { pre?: unknown; post?: unknown; extended?: unknown; overnight?: unknown };
     const windows = (raw: unknown): Array<readonly [number, number]> => {
         if (!Array.isArray(raw)) return [];
         const out: Array<readonly [number, number]> = [];
@@ -5020,7 +5057,8 @@ function sanitizeSessionZones(value: unknown): SessionZones | null {
         }
         return out.sort((a, b) => a[0] - b[0]);
     };
-    return { pre: windows(v.pre), post: windows(v.post), extended: windows(v.extended) };
+    const overnight = windows(v.overnight);
+    return { pre: windows(v.pre), post: windows(v.post), extended: windows(v.extended), ...(overnight.length > 0 ? { overnight } : {}) };
 }
 
 /** Whether a value is one of the supported price-series styles (built-ins + SDK-registered). */
