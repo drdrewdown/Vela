@@ -1,8 +1,9 @@
-// A native indicator that emits empty while waiting on an async store read (e.g. a higher-timeframe
-// MA study loading its HTF candles) mounts with `series: []` and clears `pendingStructural`. When the
-// async read lands and the study emits its real series, `applyModel` must treat the changed series
-// shape as structural and remount — otherwise `modelToValuePatch` / `applyPatch` silently drops every
-// series id that was absent on the loading mount.
+// A native indicator that emits empty while waiting on an async read mounts with `series: []` and
+// clears `pendingStructural`. When the read lands and the study emits its real series, `applyModel`
+// must treat the changed series shape as structural and remount — otherwise `modelToValuePatch` /
+// `applyPatch` silently drops every series id that was absent on the loading mount. The same holds for
+// any series field a value patch does not carry (its pane overlay, draw order, display title, and
+// whether it states its surfaces at all).
 import { describe, it, expect } from 'vitest';
 import { Vela } from '../src/index';
 import { applyPatch } from '../src/renderers/native/NativeRenderer';
@@ -20,6 +21,7 @@ import type {
 import type { MarketDataFeed } from '../src/core/ports/MarketDataFeed';
 import type { OHLCV } from '../src/core/model/ohlcv';
 import type { IndicatorModel } from '../src/core/model/indicator';
+import type { LineLikeSeries } from '../src/core/model/series';
 import type { Pane } from '../src/core/model/scene';
 import type { ScenePatch } from '../src/core/model/patch';
 import type { InputValue } from '../src/core/model/inputs';
@@ -94,11 +96,11 @@ class TrackingRenderer implements IChartRenderer {
 describe('native indicator async series remount', () => {
     it('remounts when series arrive after an empty loading emit, and value-patches steady ticks', async () => {
         let activeCtx: NativeIndicatorContext | null = null;
-        const type = 'test_async_htf_ma';
+        const type = 'test_async_series';
         const descriptor: NativeIndicatorDescriptor = {
             type,
-            title: 'Async HTF MA',
-            shortTitle: 'Async MA',
+            title: 'Async Series',
+            shortTitle: 'Async',
             paneHint: 'price',
             overlay: true,
             inputsSchema: () => [],
@@ -106,7 +108,7 @@ describe('native indicator async series remount', () => {
             create: (): NativeIndicator => ({
                 start(ctx) {
                     activeCtx = ctx;
-                    // Cold start while HTF bars are still loading: empty emit
+                    // Cold start while its data is still loading: empty emit
                     ctx.emit({});
                     ctx.setStatus?.('loading');
                 },
@@ -138,14 +140,14 @@ describe('native indicator async series remount', () => {
             expect(renderer.mounted.get(handle.id)?.series).toEqual([]);
             const mountsAfterLoading = renderer.mountCount;
 
-            // Async HTF read lands: indicator emits its real MA line series
+            // The async read lands: the indicator emits its real line series
             const b = activeCtx!.bars();
             activeCtx!.emit({
                 series: [
                     {
-                        id: 'ma_slot_0',
-                        title: 'EMA 9 4H',
-                        scaleLabel: 'EMA 9 4H',
+                        id: 'avg',
+                        title: 'Average',
+                        scaleLabel: 'Average',
                         paneId: '',
                         kind: 'line',
                         points: b.map((bar) => ({ time: bar.time, value: bar.close })),
@@ -157,7 +159,7 @@ describe('native indicator async series remount', () => {
             });
 
             const afterLand = renderer.mounted.get(handle.id);
-            expect(afterLand?.series.map((s) => s.id)).toEqual(['ma_slot_0']);
+            expect(afterLand?.series.map((s) => s.id)).toEqual(['avg']);
             expect(renderer.mountCount).toBe(mountsAfterLoading + 1);
 
             // Subsequent live tick with identical series shape (even if active style.color flips)
@@ -167,9 +169,9 @@ describe('native indicator async series remount', () => {
             activeCtx!.emit({
                 series: [
                     {
-                        id: 'ma_slot_0',
-                        title: 'EMA 9 4H',
-                        scaleLabel: 'EMA 9 4H',
+                        id: 'avg',
+                        title: 'Average',
+                        scaleLabel: 'Average',
                         paneId: '',
                         kind: 'line',
                         points: b.map((bar) => ({ time: bar.time, value: bar.close + 1 })),
@@ -181,6 +183,36 @@ describe('native indicator async series remount', () => {
             });
             expect(renderer.mountCount).toBe(mountsBeforeTick);
             expect(renderer.updateCount).toBe(updatesBeforeTick + 1);
+
+            // Each field a value patch does not carry remounts, and reaches the mounted model
+            const line = (extra: Partial<LineLikeSeries>): LineLikeSeries => ({
+                id: 'avg',
+                title: 'Average',
+                scaleLabel: 'Average',
+                paneId: '',
+                kind: 'line',
+                points: b.map((bar) => ({ time: bar.time, value: bar.close })),
+                style: { color: '#22c55e', width: 1, lineStyle: 'solid' },
+                ...extra,
+            });
+            const steps: Array<[string, Partial<LineLikeSeries>]> = [
+                ['overlay', { overlay: true }],
+                ['zOrder', { overlay: true, zOrder: 3 }],
+                ['displayTitle', { overlay: true, zOrder: 3, displayTitle: { id: 'avg.title', defaultMessage: 'Mean' } }],
+                ['displayTitle values', { overlay: true, zOrder: 3, displayTitle: { id: 'avg.title', defaultMessage: 'Mean {n}', values: { n: 9 } } }],
+                ['display stated', { overlay: true, zOrder: 3, displayTitle: { id: 'avg.title', defaultMessage: 'Mean {n}', values: { n: 9 } }, display: {} }],
+            ];
+            for (const [label, extra] of steps) {
+                const mounts = renderer.mountCount;
+                activeCtx!.emit({ series: [line(extra)], fills: [], priceLines: [] });
+                expect(renderer.mountCount, label).toBe(mounts + 1);
+                const mounted = renderer.mounted.get(handle.id)!.series[0] as LineLikeSeries;
+                for (const [key, value] of Object.entries(extra)) expect(mounted[key as keyof LineLikeSeries], `${label}: ${key}`).toEqual(value);
+            }
+            // and an identical emit after them still value-patches
+            const mountsBeforeSame = renderer.mountCount;
+            activeCtx!.emit({ series: [line(steps[steps.length - 1]![1])], fills: [], priceLines: [] });
+            expect(renderer.mountCount).toBe(mountsBeforeSame);
 
             chart.destroy();
         } finally {

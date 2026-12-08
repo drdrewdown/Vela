@@ -44,7 +44,7 @@ import { chartType, type SeriesDataEngine } from '../../chart-types/registry';
 import { resolveTheme } from '../theme';
 import { englishTranslator } from '../i18n/translator';
 import { textOf } from '../i18n/text';
-import type { Translator } from '../i18n/types';
+import type { MessageLike, Translator } from '../i18n/types';
 import { messageOnly } from '../native-indicators/localize';
 import type { ReplayBounds, ReplayController, ReplayEndReason, ReplayStartOptions, ReplayState, ReplayTick, ReplayTickSource } from '../ReplayControl';
 
@@ -3356,9 +3356,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         return true;
     }
 
-    /** True when the series list changed shape (added/removed/reordered series, kind, pane, title,
-     *  visibility or surface display flags) so a value patch (`applyPatch`, which only updates points
-     *  on already-mounted series ids) cannot apply it. Per-tick fields like `style.color` and
+    /** True when the series list changed in a way a value patch (`applyPatch`, which only updates
+     *  points on already-mounted series ids) cannot apply: series added, removed or reordered, or a
+     *  series' kind, pane, overlay, draw order, title, display title, scale label, visibility, or
+     *  surface display (stated at all, and each flag). Per-tick fields like `style.color` and
      *  `scaleChip` are intentionally excluded so live ticks stay on the fast value-patch path. */
     private static seriesStructureChanged(prev: IndicatorModel, next: IndicatorModel): boolean {
         const a = prev.series;
@@ -3371,9 +3372,13 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 sa.id !== sb.id ||
                 sa.kind !== sb.kind ||
                 sa.paneId !== sb.paneId ||
+                sa.overlay !== sb.overlay ||
+                sa.zOrder !== sb.zOrder ||
                 sa.visible !== sb.visible ||
                 sa.title !== sb.title ||
+                !EngineOrchestrator.sameMessage(sa.displayTitle, sb.displayTitle) ||
                 sa.scaleLabel !== sb.scaleLabel ||
+                (sa.display === undefined) !== (sb.display === undefined) ||
                 sa.display?.pane !== sb.display?.pane ||
                 sa.display?.priceScale !== sb.display?.priceScale ||
                 sa.display?.legend !== sb.display?.legend ||
@@ -3383,6 +3388,24 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             }
         }
         return false;
+    }
+
+    /** True when two display texts read the same: the same string, or descriptors with the same id,
+     *  source text and bound values. */
+    private static sameMessage(a: MessageLike | undefined, b: MessageLike | undefined): boolean {
+        if (a === b) return true;
+        if (a === undefined || b === undefined || typeof a === 'string' || typeof b === 'string') return false;
+        if (a.id !== b.id || a.defaultMessage !== b.defaultMessage) return false;
+        const av = a.values ?? {};
+        const bv = b.values ?? {};
+        const keys = Object.keys(av);
+        if (keys.length !== Object.keys(bv).length) return false;
+        for (const key of keys) {
+            const x = av[key];
+            const y = bv[key];
+            if (typeof x === 'object' && typeof y === 'object' ? !EngineOrchestrator.sameMessage(x, y) : x !== y) return false;
+        }
+        return true;
     }
 
     /** True when the model carries ANY executed output — series, drawings, bar colors, or trades. */
