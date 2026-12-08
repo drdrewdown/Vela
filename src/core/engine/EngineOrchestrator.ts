@@ -3335,7 +3335,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 model.shorttitle !== prevModel.shorttitle ||
                 (model.ownScale === true) !== prevOwnScale ||
                 model.percentBaseline !== prevModel.percentBaseline ||
-                model.priceAxisLabel !== prevModel.priceAxisLabel)
+                model.priceAxisLabel !== prevModel.priceAxisLabel ||
+                EngineOrchestrator.seriesStructureChanged(prevModel, model))
         ) {
             record.pendingStructural = true;
         }
@@ -3353,6 +3354,35 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         if (record.loading) this.setLoading(record, false);
         this.announce(record, handle);
         return true;
+    }
+
+    /** True when the series list changed shape (added/removed/reordered series, kind, pane, title,
+     *  visibility or surface display flags) so a value patch (`applyPatch`, which only updates points
+     *  on already-mounted series ids) cannot apply it. Per-tick fields like `style.color` and
+     *  `scaleChip` are intentionally excluded so live ticks stay on the fast value-patch path. */
+    private static seriesStructureChanged(prev: IndicatorModel, next: IndicatorModel): boolean {
+        const a = prev.series;
+        const b = next.series;
+        if (a.length !== b.length) return true;
+        for (let i = 0; i < a.length; i += 1) {
+            const sa = a[i]!;
+            const sb = b[i]!;
+            if (
+                sa.id !== sb.id ||
+                sa.kind !== sb.kind ||
+                sa.paneId !== sb.paneId ||
+                sa.visible !== sb.visible ||
+                sa.title !== sb.title ||
+                sa.scaleLabel !== sb.scaleLabel ||
+                sa.display?.pane !== sb.display?.pane ||
+                sa.display?.priceScale !== sb.display?.priceScale ||
+                sa.display?.legend !== sb.display?.legend ||
+                sa.display?.dataWindow !== sb.display?.dataWindow
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when the model carries ANY executed output — series, drawings, bar colors, or trades. */
